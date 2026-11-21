@@ -52,8 +52,12 @@ LABEL_MAP: dict[int, str] = {
     5: "acinar",
     6: "lepidic",
 }
-ALL_VALUES_HINT = {0: "fondo?", 1: "cribiforme?", 2: "micropapilar?", 3: "sólido?",
-                   4: "papilar?", 5: "acinar?", 6: "lepídico?"}
+# Sin tildes: la fuente por defecto de Pillow no las dibuja.
+ALL_VALUES_HINT = {0: "fondo?", 1: "cribiforme?", 2: "micropapilar?", 3: "solido?",
+                   4: "papilar?", 5: "acinar?", 6: "lepidico?"}
+# Colores del repositorio oficial de ANORAK (RGB), para las superposiciones.
+VALUE_COLORS = {1: (0, 255, 255), 2: (255, 0, 255), 3: (136, 0, 0), 4: (255, 255, 0),
+                5: (255, 0, 0), 6: (0, 0, 255)}
 
 
 # ----------------------------------------------------------------------------- lectura
@@ -141,8 +145,8 @@ def preview(raw: Path, out_png: Path, per_value: int = 8, patch: int = 256, seed
                 win = m[y:y + patch, x:x + patch]
                 vals, cnt = np.unique(win, return_counts=True)
                 v, pur = int(vals[cnt.argmax()]), cnt.max() / win.size
-                # como mucho 2 parches por imagen y valor, para ver variedad
-                if pur < 0.9 or len(found[v]) >= per_value or per_img[(v, img_p.stem)] >= 2:
+                # como mucho 1 parche por imagen y valor, para ver variedad
+                if pur < 0.9 or len(found[v]) >= per_value or per_img[(v, img_p.stem)] >= 1:
                     continue
                 if arr is None:
                     arr = np.asarray(Image.open(img_p).convert("RGB"))
@@ -163,6 +167,53 @@ def preview(raw: Path, out_png: Path, per_value: int = 8, patch: int = 256, seed
     sheet.save(out_png)
     print(f"Lámina guardada en {out_png}  (parches encontrados por valor: "
           f"{ {v: len(found[v]) for v in values} })")
+
+
+def overlays(raw: Path, out_dir: Path, n: int = 6, seed: int = 0, max_side: int = 1000):
+    """Guarda n regiones completas: original a la izquierda y máscara coloreada encima a la derecha.
+
+    A 256 px solo se ven células; la arquitectura (glándulas, papilas, alvéolos) se aprecia
+    mucho mejor viendo la región entera con los contornos de cada patrón.
+    """
+    from PIL import ImageDraw
+
+    ps = pairs(raw)
+    # prioriza regiones con varios patrones distintos para que la comparación sea útil
+    rng = random.Random(seed)
+    rng.shuffle(ps)
+    chosen = []
+    for img_p, mask_p in ps:
+        m = load_mask(mask_p)
+        present = [v for v in np.unique(m).tolist() if v != 0 and (m == v).mean() > 0.03]
+        if len(present) >= 2:
+            chosen.append((img_p, m, present))
+        if len(chosen) >= n:
+            break
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for img_p, m, present in chosen:
+        im = Image.open(img_p).convert("RGB")
+        scale = min(1.0, max_side / max(im.size))
+        size = (int(im.width * scale), int(im.height * scale))
+        im = im.resize(size, Image.LANCZOS)
+        ms = np.array(Image.fromarray(m.astype(np.uint8)).resize(size, Image.NEAREST))
+        color = np.zeros((*ms.shape, 3), np.uint8)
+        for v, c in VALUE_COLORS.items():
+            color[ms == v] = c
+        alpha = np.where(ms > 0, 0.45, 0.0)[..., None]
+        over = (np.asarray(im) * (1 - alpha) + color * alpha).astype(np.uint8)
+        legend_h = 22 * len(present) + 10
+        canvas = Image.new("RGB", (size[0] * 2 + 10, size[1] + legend_h), "white")
+        canvas.paste(im, (0, 0))
+        canvas.paste(Image.fromarray(over), (size[0] + 10, 0))
+        d = ImageDraw.Draw(canvas)
+        for i, v in enumerate(present):
+            y = size[1] + 5 + 22 * i
+            d.rectangle([10, y, 28, y + 16], fill=VALUE_COLORS.get(v, (128, 128, 128)))
+            d.text((36, y + 3), f"valor {v} ({ALL_VALUES_HINT.get(v, '')}) {100 * (m == v).mean():.0f}% de la region",
+                   fill="black")
+        canvas.save(out_dir / f"overlay_{img_p.stem}.jpg", quality=90)
+        print(f"{img_p.name}: valores {present}")
+    print(f"Superposiciones guardadas en {out_dir}/")
 
 
 # ----------------------------------------------------------------------------- recorte
@@ -192,6 +243,7 @@ def main():
     ap.add_argument("--out", default="data/processed")
     ap.add_argument("--inspect", action="store_true")
     ap.add_argument("--preview", action="store_true", help="lámina de parches por valor de máscara")
+    ap.add_argument("--overlay", type=int, default=0, help="guarda N regiones completas con la máscara superpuesta")
     ap.add_argument("--patch", type=int, default=256)
     ap.add_argument("--stride", type=int, default=128, help="128 = solapamiento del 50%%")
     ap.add_argument("--min_purity", type=float, default=0.9)
@@ -205,6 +257,8 @@ def main():
         return inspect(raw)
     if args.preview:
         return preview(raw, Path("report/figures/preview_valores_mascara.png"))
+    if args.overlay:
+        return overlays(raw, Path("report/figures/overlays"), n=args.overlay)
 
     ps = pairs(raw)
     rng = random.Random(args.seed)
