@@ -1,0 +1,18 @@
+# Instala torch según tu plataforma (Colab ya lo trae con CUDA).
+# Mac (Apple Silicon): pip install torch torchvision  -> usa backend "mps" (solo para pruebas pequeñas)
+torch>=2.2
+torchvision>=0.17
+diffusers>=0.30
+accelerate>=0.30
+transformers>=4.40
+safetensors
+numpy
+scipy
+pillow
+pyyaml
+tqdm
+pandas
+matplotlib
+scikit-learn
+clean-fid>=0.1.35
+prdc>=0.2

@@ -1,0 +1,44 @@
+# Configuración base del experimento. Cada ejecución guarda una copia en su carpeta de salida.
+seed: 42
+
+data:
+  processed_dir: data/processed        # data/processed/{train,holdout}/<clase>/*.png
+  classes: [lepidic, acinar, papillary, micropapillary, solid]
+  image_size: 256
+  holdout_fraction: 0.1                # parches reales reservados para FID/DCR (no se entrenan)
+  num_workers: 4
+
+model:
+  # Latent Diffusion: VAE preentrenado (congelado) + UNet condicionado por clase.
+  vae: stabilityai/sd-vae-ft-ema       # 256x256x3 -> 32x32x4
+  latent_scale: 0.18215
+  objective: flow_matching             # Rectified Flow (única implementada de momento)
+  unet_channels: [128, 256, 384, 512]
+  layers_per_block: 2
+  class_dropout: 0.1                   # para classifier-free guidance
+
+train:
+  output_dir: checkpoints/run01
+  batch_size: 32
+  grad_accum_steps: 2                  # batch efectivo = 64
+  lr: 1.0e-4
+  max_steps: 60000
+  mixed_precision: fp16                # fp16 (T4) | bf16 (A100) | no
+  ema_decay: 0.9999
+  save_every: 5000
+  sample_every: 2500
+
+sample:
+  checkpoint: checkpoints/run01/final
+  n_per_class: 200
+  num_steps: 20                        # pasos de integración (Euler) / DDIM
+  guidance_scale: 2.0
+  batch_size: 50
+  output_dir: outputs/gallery
+
+eval:
+  real_dir: data/processed/holdout
+  train_dir: data/processed/train
+  fake_dir: outputs/gallery
+  nearest_k: 5
+  results_csv: results/metrics.csv

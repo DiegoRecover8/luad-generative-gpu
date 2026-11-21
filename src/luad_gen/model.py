@@ -1,0 +1,75 @@
+"""Modelo: Latent Diffusion / Flow Matching condicionado por clase.
+
+Idea (para explicarla en el informe):
+  1. Un VAE preentrenado y CONGELADO comprime cada parche 256x256x3 a un latente 32x32x4
+     (48x menos datos -> entrenamiento mucho más barato en GPU).
+  2. Un UNet aprende, dado un latente con ruido, la dirección para quitar el ruido,
+     condicionado por la etiqueta del patrón (0..4). La clase extra (=5) es la "nula"
+     y se usa para classifier-free guidance.
+  3. Para generar: se parte de ruido gaussiano y se integra en 10-50 pasos -> VAE decoder -> imagen.
+"""
+from __future__ import annotations
+
+import torch
+from diffusers import AutoencoderKL, UNet2DModel
+
+
+def build_vae(name: str, device) -> AutoencoderKL:
+    vae = AutoencoderKL.from_pretrained(name).to(device)
+    vae.requires_grad_(False)
+    vae.eval()
+    return vae
+
+
+def build_unet(cfg: dict, n_classes: int) -> UNet2DModel:
+    ch = cfg["model"]["unet_channels"]
+    return UNet2DModel(
+        sample_size=cfg["data"]["image_size"] // 8,
+        in_channels=4,
+        out_channels=4,
+        block_out_channels=ch,
+        layers_per_block=cfg["model"]["layers_per_block"],
+        down_block_types=["DownBlock2D"] + ["AttnDownBlock2D"] * (len(ch) - 1),
+        up_block_types=["AttnUpBlock2D"] * (len(ch) - 1) + ["UpBlock2D"],
+        num_class_embeds=n_classes + 1,  # +1 = clase nula (CFG)
+    )
+
+
+@torch.no_grad()
+def encode(vae: AutoencoderKL, x: torch.Tensor, scale: float) -> torch.Tensor:
+    return vae.encode(x).latent_dist.sample() * scale
+
+
+@torch.no_grad()
+def decode(vae: AutoencoderKL, z: torch.Tensor, scale: float) -> torch.Tensor:
+    return vae.decode(z / scale).sample.clamp(-1, 1)
+
+
+# ---------------------------------------------------------------- Flow Matching (Rectified Flow)
+def flow_matching_loss(unet, z0: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
+    """x_t = (1-t)·z0 + t·ruido ; el modelo predice la velocidad v = ruido - z0."""
+    noise = torch.randn_like(z0)
+    t = torch.rand(z0.shape[0], device=z0.device)
+    tt = t.view(-1, 1, 1, 1)
+    xt = (1 - tt) * z0 + tt * noise
+    v_pred = unet(xt, t * 999, class_labels=y).sample
+    return torch.nn.functional.mse_loss(v_pred.float(), (noise - z0).float())
+
+
+@torch.no_grad()
+def flow_matching_sample(unet, y: torch.Tensor, shape, steps: int, guidance: float, null_id: int):
+    """Integración de la ODE con Euler desde t=1 (ruido) hasta t=0 (dato)."""
+    x = torch.randn(shape, device=y.device)
+    ts = torch.linspace(1.0, 0.0, steps + 1, device=y.device)
+    y_null = torch.full_like(y, null_id)
+    for i in range(steps):
+        t, t_next = ts[i], ts[i + 1]
+        tb = t.expand(x.shape[0]) * 999
+        v_c = unet(x, tb, class_labels=y).sample
+        if guidance != 1.0:
+            v_u = unet(x, tb, class_labels=y_null).sample
+            v = v_u + guidance * (v_c - v_u)
+        else:
+            v = v_c
+        x = x + (t_next - t) * v
+    return x

@@ -1,0 +1,53 @@
+# Generación de patrones histológicos LUAD en GPU
+
+Práctica extra del **Tema 5: Aceleradores (GPUs y TPUs)** de *Arquitecturas para el Procesamiento
+Masivo de Datos* (Grado en Ciencia de Datos e IA, UPM-ETSISI).
+
+El proyecto entrena un **generador condicionado por clase** (Latent Flow Matching) que sintetiza
+parches H&E de 256×256 de los 5 patrones del adenocarcinoma de pulmón (lepídico, acinar, papilar,
+micropapilar y sólido) usando el dataset **ANORAK**. Se evalúa con FID, precision, recall y DCR,
+y se mide el rendimiento en GPU.
+
+> 📘 **Explicación completa del proyecto, conocimientos previos y plan:** [`docs/GUIA.md`](docs/GUIA.md)
+
+## Estructura
+
+```
+configs/default.yaml     hiperparámetros (semilla, modelo, entrenamiento, muestreo, evaluación)
+src/luad_gen/            código de librería: datos, modelo y utilidades
+scripts/
+  prepare_data.py        data/raw -> data/processed/{train,holdout}/<clase>
+  train.py               entrenamiento (AMP, gradient accumulation, EMA y profiling)
+  sample.py              galería de 200 parches × 5 clases, con img/s y VRAM
+  evaluate.py            FID, precision, recall y DCR por clase y global
+  profile_steps.sh       comparación calidad/velocidad con 10, 20 y 50 pasos
+notebooks/colab_runner.ipynb   ejecución completa en Google Colab (GPU)
+report/                  informe técnico (formato paper)
+results/                 métricas (CSV/JSON), que sí se suben al repo
+data/, checkpoints/, outputs/   NO se suben (ver .gitignore)
+```
+
+## Uso rápido
+
+```bash
+pip install -r requirements.txt
+python scripts/prepare_data.py --raw data/raw --out data/processed
+python scripts/train.py --config configs/default.yaml --max_steps 200   # prueba rápida
+python scripts/train.py --config configs/default.yaml                   # entrenamiento completo
+python scripts/sample.py --config configs/default.yaml
+python scripts/evaluate.py --config configs/default.yaml
+bash scripts/profile_steps.sh
+```
+
+## Entregables
+
+| Entregable | Ubicación |
+|---|---|
+| Código reproducible (semilla 42) | este repositorio |
+| Pesos del generador | _enlace pendiente_ |
+| Galería de 1.000 parches | _enlace pendiente_ |
+| Informe técnico (4-6 págs.) | `report/` |
+
+## Resultados
+
+_Pendiente: la tabla multiaxial se rellena desde `results/metrics.csv`._

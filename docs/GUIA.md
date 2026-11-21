@@ -1,0 +1,104 @@
+# Guía del proyecto: qué es, qué hay que saber y cómo hacerlo
+
+## 1. El problema en una frase
+
+Entrenar en **GPU** un **modelo generativo condicionado** que, dada una etiqueta (lepídico, acinar,
+papilar, micropapilar o sólido), **invente parches de tejido H&E de 256×256** que parezcan reales,
+sin copiar los de entrenamiento. Después hay que **medir la calidad** (4 métricas) y **medir el
+rendimiento en GPU** (img/s y VRAM).
+
+**¿Para qué sirve?** Los patrones más letales (micropapilar) son menos del 5 % de los biobancos.
+Con datos sintéticos se pueden **rebalancear** los datasets y entrenar mejores clasificadores.
+
+## 2. Contexto clínico (lo justo para explicarlo)
+
+- El **LUAD** (adenocarcinoma de pulmón) es más del 40 % de los carcinomas de pulmón.
+- Se estudia en láminas teñidas con **Hematoxilina-Eosina (H&E)**: los núcleos salen morados y el estroma rosa.
+- Hay **5 patrones de crecimiento**, de menos a más agresivo:
+
+| Patrón | Aspecto | Grado |
+|---|---|---|
+| Lepídico | Células tapizando las paredes alveolares, sin invadir | 1 (bajo) |
+| Acinar | Glándulas redondas con una luz central | 2 |
+| Papilar | "Dedos" ramificados con un eje fibrovascular central | 2 |
+| Micropapilar | Pequeños grupos de células flotando, **sin** eje vascular | 3 (alto) |
+| Sólido | Láminas compactas de células, sin glándulas | 3 (alto) |
+
+- **Gradación IASLC/OMS 2020:** con **≥ 20 % de sólido + micropapilar** el tumor pasa directamente a **Grado 3**.
+  El paper que nos han dado (Bossé et al., 2023) muestra que una versión **simplificada** (s-GS),
+  que solo suma sólido + micropapilar y deja fuera los patrones glandulares complejos (cribiforme o glándulas fusionadas),
+  pronostica **mejor** que la oficial (I-GS). Esto **justifica** que generemos exactamente esas 5 clases:
+  con ellas basta para gradar.
+
+## 3. Conexión con la teoría del Tema 5 (lo que más valorará el profesor)
+
+| Concepto del tema | Dónde aparece en la práctica |
+|---|---|
+| CPU secuencial frente a GPU SIMD masiva | Entrenar una red generativa es casi todo productos de matrices y convoluciones, que en CPU serían inviables |
+| **SIMD / warps de 32 hilos / SM** | Cada convolución del UNet se reparte en bloques de hilos por los SM. Por eso conviene usar batch sizes y canales múltiplos de 8 o 32 |
+| **Memoria de la GPU: ancho de banda > latencia** | El VAE comprime 256×256×3 a 32×32×4 (48 veces menos datos), así que movemos menos memoria y cabemos en 16 GB |
+| **Tensor Cores / MXU (TPU)**, fp16 | *Mixed precision* (fp16/bf16): la mitad de VRAM y unas 2 veces más throughput |
+| Memoria limitada de la GPU ("Low memory") | *Gradient accumulation* para simular un batch de 64-128 |
+| Throughput frente a latencia | Métrica de **img/s** en el muestreo; menos pasos de ODE dan más img/s |
+| TPU (VM de TPU, JAX/Flax) | Se puede comentar como alternativa en el informe (el enunciado acepta JAX) |
+
+## 4. Conocimientos previos que necesitas
+
+1. **Python + PyTorch básico:** tensores, `Dataset`/`DataLoader`, bucle de entrenamiento y `.to("cuda")`.
+2. **Redes convolucionales y UNet** (encoder-decoder con *skip connections*).
+3. **Modelos generativos:**
+   - *Difusión (DDPM):* se añade ruido poco a poco y la red aprende a quitarlo.
+   - *Flow Matching / Rectified Flow:* la red aprende la velocidad `v = ruido − imagen` en la línea recta
+     entre la imagen y el ruido. Para generar se integra una ODE con 10-20 pasos de Euler. **Es lo que usamos.**
+   - *Latent diffusion:* todo lo anterior se hace en el espacio latente de un **VAE** preentrenado.
+   - *Classifier-free guidance (CFG):* se entrena a veces sin la etiqueta. Al generar se mezcla
+     `v = v_sin_clase + w·(v_con_clase − v_sin_clase)` para reforzar el patrón pedido.
+4. **Métricas:** FID (distancia entre gaussianas de embeddings Inception), precision/recall de
+   variedad (k vecinos más cercanos) y DCR (distancia al vecino más cercano del set de entrenamiento).
+5. **GPU en la práctica:** Google Colab (T4 de 16 GB gratis, A100 de pago), `nvidia-smi`, AMP, EMA y
+   `torch.cuda.max_memory_allocated()`.
+
+## 5. Pasos a realizar
+
+| # | Paso | Script | Resultado |
+|---|---|---|---|
+| 0 | Montar el entorno (Colab con GPU + clonar repo + `pip install -r requirements.txt`) | `notebooks/colab_runner.ipynb` | GPU visible |
+| 1 | Explorar el dataset: cuántos parches hay por clase, ver ejemplos y comprobar el desbalanceo | notebook | Figura para el informe |
+| 2 | Preparar los datos en `train/` y `holdout/` (90/10 estratificado, semilla fija) | `scripts/prepare_data.py` | `data/processed/` |
+| 3 | Prueba rápida de 200 pasos para comprobar que todo funciona | `train.py --max_steps 200` | Muestras en `checkpoints/` |
+| 4 | Entrenamiento completo (unas 6-10 h en T4 o 2-3 h en A100; se puede retomar por checkpoints) | `scripts/train.py` | Pesos EMA |
+| 5 | Generar la galería de 200 parches × 5 clases = 1.000 imágenes | `scripts/sample.py` | `outputs/gallery/` |
+| 6 | Evaluar FID (por clase y global), precision, recall y DCR | `scripts/evaluate.py` | `results/metrics.csv` |
+| 7 | Profiling: img/s y VRAM con 10, 20 y 50 pasos, y fp32 frente a fp16 | `scripts/profile_steps.sh` | Tabla calidad/velocidad |
+| 8 | Subir pesos y galería (Drive o Hugging Face Hub) y poner los enlaces en el README | — | Enlaces |
+| 9 | Escribir el informe de 4-6 páginas en formato paper | `report/` | PDF |
+
+## 6. Qué se entrega (según el enunciado)
+
+1. **Repositorio:** código reproducible con semilla fija (este repo).
+2. **Checkpoints:** enlace de descarga de los pesos del generador.
+3. **Galería:** 200 parches por patrón (1.000 imágenes) en un `.zip` enlazado.
+4. **Informe técnico de 4-6 páginas** en formato paper, con una **tabla multiaxial** (FID, precision, recall
+   y DCR por clase, más img/s y VRAM) y un análisis crítico.
+
+**Ponderación:** fidelidad estadística y de variedad 65 %, rigor y reproducibilidad 20 %, profiling GPU 15 %.
+Ojo: *"un generador rápido que sintetice ruido suspende"*. La calidad va primero.
+
+## 7. Objetivos de las métricas
+
+| Métrica | Objetivo |
+|---|---|
+| FID | < 25 notable, < 15 excelente (menor es mejor) |
+| Precision | > 0.75 (mayor es mejor) |
+| Recall | > 0.65 (mayor es mejor) |
+| DCR relativo | ≈ 1.0 (si se acerca a 0, el modelo está memorizando) |
+| VRAM pico | Que quepa con holgura en 16 GB |
+
+## 8. Por qué esta arquitectura (para defenderla)
+
+Elegimos **Latent Flow Matching con UNet condicionado** porque:
+- El enunciado lo presenta como *estado del arte*: inferencia en 10-20 pasos y, por tanto, buen profiling.
+- Trabajar en espacio latente reduce mucho el coste y hace viable entrenar en una T4 de Colab.
+- La librería `diffusers` da el VAE y el UNet ya probados, así que nuestro código se centra en lo importante.
+- Alternativas para comentar en el informe: DDPM (más pasos y más lento), DiT (mejor, pero necesita más
+  datos y más GPU) y StyleGAN2-ADA (muy rápido, pero más inestable y con riesgo de *mode collapse*).

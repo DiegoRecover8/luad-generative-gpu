@@ -1,0 +1,70 @@
+\documentclass[10pt,twocolumn]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[spanish]{babel}
+\usepackage[margin=2cm]{geometry}
+\usepackage{graphicx,booktabs,amsmath,hyperref}
+
+\title{Generación condicionada de patrones histológicos de adenocarcinoma pulmonar mediante \textit{Latent Flow Matching} acelerado en GPU}
+\author{Diego Recover \\ \small Arquitecturas para el Procesamiento Masivo de Datos -- UPM-ETSISI}
+\date{}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+% Problema, método, resultado principal (FID global, precision/recall, img/s en GPU).
+\end{abstract}
+
+\section{Introducción}
+% LUAD, 5 patrones, gradación IASLC / simplificada (Bossé et al., 2023), escasez de micropapilar.
+
+\section{Fundamento hardware}
+% Por qué GPU: SIMD, warps de 32 hilos, SM, ancho de banda, Tensor Cores; comparación CPU/GPU/TPU.
+
+\section{Método}
+\subsection{Datos}
+\subsection{Modelo}
+% VAE latente (256x256x3 -> 32x32x4), UNet condicionado por clase, Rectified Flow, CFG.
+\subsection{Optimizaciones de GPU}
+% AMP fp16/bf16, gradient accumulation, EMA.
+
+\section{Resultados}
+\begin{table}[h]\centering\small
+\begin{tabular}{lcccc}
+\toprule
+Patrón & FID$\downarrow$ & Prec.$\uparrow$ & Rec.$\uparrow$ & DCR$\approx$1 \\
+\midrule
+Lepídico & & & & \\
+Acinar & & & & \\
+Papilar & & & & \\
+Micropapilar & & & & \\
+Sólido & & & & \\
+\midrule
+Global & & & & \\
+\bottomrule
+\end{tabular}
+\caption{Tabla multiaxial de calidad.}
+\end{table}
+
+\begin{table}[h]\centering\small
+\begin{tabular}{lccc}
+\toprule
+Pasos & img/s & VRAM (GB) & FID global \\
+\midrule
+10 & & & \\ 20 & & & \\ 50 & & & \\
+\bottomrule
+\end{tabular}
+\caption{Profiling de muestreo en GPU (\textit{modelo de GPU}).}
+\end{table}
+
+\section{Análisis crítico}
+\section{Conclusiones}
+
+\begin{thebibliography}{9}
+\bibitem{bosse} Y. Bossé et al., ``A Simplified Version of the IASLC Grading System for Invasive Pulmonary Adenocarcinomas With Improved Prognosis Discrimination'', \textit{Am J Surg Pathol}, 47(6):686--693, 2023.
+\bibitem{moreira} A. L. Moreira et al., ``A grading system for invasive pulmonary adenocarcinoma: a proposal from the IASLC Pathology Committee'', \textit{J Thorac Oncol}, 15:1599--1610, 2020.
+\bibitem{rf} X. Liu, C. Gong, Q. Liu, ``Flow Straight and Fast: Learning to Generate and Transfer Data with Rectified Flow'', ICLR, 2023.
+\bibitem{ldm} R. Rombach et al., ``High-Resolution Image Synthesis with Latent Diffusion Models'', CVPR, 2022.
+\bibitem{hp} J. L. Hennessy, D. A. Patterson, \textit{Computer Architecture: A Quantitative Approach}, Morgan Kaufmann.
+\end{thebibliography}
+\end{document}
