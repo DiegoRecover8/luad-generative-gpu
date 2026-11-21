@@ -7,10 +7,15 @@ Estructura de entrada (descarga de figshare 10016027):
 Salida:
     data/processed/train/<clase>/*.png
     data/processed/holdout/<clase>/*.png
-    data/processed/patches_index.csv   (trazabilidad: imagen origen, coordenadas, pureza)
+    data/processed/patches_index.csv   (trazabilidad: imagen origen, coordenadas, pureza, cobertura)
 
 Decisiones de diseño (explicarlas en el informe):
-  * Parche "puro": ≥ `min_purity` de sus píxeles pertenecen a UN mismo patrón (por defecto 0.9).
+  * Las anotaciones de ANORAK son DISPERSAS y CEÑIDAS al epitelio: el patólogo rodea solo algunos
+    grupos de células, y el espacio aéreo de alrededor (clave para reconocer micropapilar o lepídico)
+    queda como 0. Por eso un parche se acepta si:
+      - cobertura = píxeles anotados / píxeles del parche ≥ `min_coverage` (0.3 por defecto), y
+      - pureza    = píxeles del patrón mayoritario / píxeles ANOTADOS ≥ `min_purity` (0.9).
+    Exigir el 90 % del parche entero dejaba fuera el contexto y casi todos los parches lepídicos.
   * El split train/holdout se hace POR IMAGEN, no por parche: parches vecinos de la misma imagen
     se parecen mucho, y si cayeran en ambos lados el FID y el DCR saldrían falsamente buenos (fuga de datos).
   * `--downscale 2` si las imágenes están a 40x (0.25 µm/px) para llevarlas a 20x (0.5 µm/px), como pide el enunciado.
@@ -43,7 +48,9 @@ DEFAULT_RAW = "data/raw/LUAD/anorakGradingData/10016027/trainset"
 # Fuente: repositorio oficial de ANORAK (github.com/xi11/AIgrading, inference_slide/ss1_final.py y
 # predict_gp.py): 0 fondo, 1 cribiforme, 2 micropapilar, 3 sólido, 4 papilar, 5 acinar, 6 lepídico.
 # Esa tabla es la de la SALIDA del modelo; se asume que las máscaras de entrenamiento usan la misma.
-# ⚠️ Verificar visualmente con `--preview` antes de generar los parches.
+# Verificado visualmente con `--overlay` sobre regiones reales: el 2 son grupos flotantes sin eje
+# (micropapilar), el 4 estructuras ramificadas con eje fibrovascular (papilar), el 1 nidos con luces
+# "perforadas" (cribiforme) y el 5 glándulas con luz (acinar). 0 = no anotado (fondo, estroma o tumor sin rodear).
 # 0 (fondo / no tumoral) y 1 (cribiforme, no es uno de los 5 patrones del enunciado) se ignoran.
 LABEL_MAP: dict[int, str] = {
     2: "micropapillary",
@@ -123,9 +130,28 @@ def inspect(raw: Path, n: int = 15):
     print("\n-> Con esto y el README/MetaData del dataset rellenamos LABEL_MAP.")
 
 
+def patch_label(win: np.ndarray, min_coverage: float, min_purity: float):
+    """(valor, pureza, cobertura) si el parche es aceptable; None si no.
+
+    La pureza se mide sobre los píxeles ANOTADOS (≠ 0), así el parche conserva su contexto
+    (espacio aéreo, estroma) sin mezclar dos patrones distintos.
+    """
+    annotated = win[win != 0]
+    coverage = annotated.size / win.size
+    if coverage < min_coverage:
+        return None
+    vals, cnt = np.unique(annotated, return_counts=True)
+    i = cnt.argmax()
+    purity = cnt[i] / annotated.size
+    if purity < min_purity:
+        return None
+    return int(vals[i]), float(purity), float(coverage)
+
+
 # ----------------------------------------------------------------------------- verificación visual
-def preview(raw: Path, out_png: Path, per_value: int = 8, patch: int = 256, seed: int = 0):
-    """Lámina con `per_value` parches puros (≥90 %) de cada valor de máscara, una fila por valor.
+def preview(raw: Path, out_png: Path, per_value: int = 8, patch: int = 256, seed: int = 0,
+            min_coverage: float = 0.3, min_purity: float = 0.9):
+    """Lámina con `per_value` parches de cada valor anotado (1-6), con el MISMO criterio que el recorte.
 
     Sirve para comprobar a ojo qué patrón es cada número antes de fiarse de LABEL_MAP.
     """
@@ -143,16 +169,18 @@ def preview(raw: Path, out_png: Path, per_value: int = 8, patch: int = 256, seed
         for y in range(0, H - patch + 1, patch):
             for x in range(0, W - patch + 1, patch):
                 win = m[y:y + patch, x:x + patch]
-                vals, cnt = np.unique(win, return_counts=True)
-                v, pur = int(vals[cnt.argmax()]), cnt.max() / win.size
+                res = patch_label(win, min_coverage, min_purity)
+                if res is None:
+                    continue
+                v = res[0]
                 # como mucho 1 parche por imagen y valor, para ver variedad
-                if pur < 0.9 or len(found[v]) >= per_value or per_img[(v, img_p.stem)] >= 1:
+                if len(found[v]) >= per_value or per_img[(v, img_p.stem)] >= 1:
                     continue
                 if arr is None:
                     arr = np.asarray(Image.open(img_p).convert("RGB"))
                 found[v].append(arr[y:y + patch, x:x + patch])
                 per_img[(v, img_p.stem)] += 1
-        if all(len(found[v]) >= per_value for v in range(7)):
+        if all(len(found[v]) >= per_value for v in range(1, 7)):
             break
 
     values = sorted(v for v in found if found[v])
@@ -217,7 +245,8 @@ def overlays(raw: Path, out_dir: Path, n: int = 6, seed: int = 0, max_side: int 
 
 
 # ----------------------------------------------------------------------------- recorte
-def extract(img_p: Path, mask_p: Path, patch: int, stride: int, min_purity: float, downscale: int):
+def extract(img_p: Path, mask_p: Path, patch: int, stride: int, min_coverage: float, min_purity: float,
+            downscale: int):
     im = Image.open(img_p).convert("RGB")
     m = load_mask(mask_p)
     if (m.shape[1], m.shape[0]) != im.size:
@@ -230,11 +259,10 @@ def extract(img_p: Path, mask_p: Path, patch: int, stride: int, min_purity: floa
     for y in range(0, H - patch + 1, stride):
         for x in range(0, W - patch + 1, stride):
             win = m[y:y + patch, x:x + patch]
-            vals, cnt = np.unique(win, return_counts=True)
-            i = cnt.argmax()
-            label, purity = int(vals[i]), cnt[i] / win.size
-            if label in LABEL_MAP and purity >= min_purity:
-                yield LABEL_MAP[label], x, y, purity, arr[y:y + patch, x:x + patch]
+            res = patch_label(win, min_coverage, min_purity)
+            if res is not None and res[0] in LABEL_MAP:
+                label, purity, coverage = res
+                yield LABEL_MAP[label], x, y, purity, coverage, arr[y:y + patch, x:x + patch]
 
 
 def main():
@@ -246,7 +274,8 @@ def main():
     ap.add_argument("--overlay", type=int, default=0, help="guarda N regiones completas con la máscara superpuesta")
     ap.add_argument("--patch", type=int, default=256)
     ap.add_argument("--stride", type=int, default=128, help="128 = solapamiento del 50%%")
-    ap.add_argument("--min_purity", type=float, default=0.9)
+    ap.add_argument("--min_purity", type=float, default=0.9, help="sobre los píxeles anotados")
+    ap.add_argument("--min_coverage", type=float, default=0.3, help="fracción mínima del parche anotada")
     ap.add_argument("--downscale", type=int, default=1)
     ap.add_argument("--holdout", type=float, default=0.1, help="fracción de IMÁGENES reservadas")
     ap.add_argument("--seed", type=int, default=42)
@@ -256,7 +285,8 @@ def main():
     if args.inspect:
         return inspect(raw)
     if args.preview:
-        return preview(raw, Path("report/figures/preview_valores_mascara.png"))
+        return preview(raw, Path("report/figures/preview_valores_mascara.png"),
+                       min_coverage=args.min_coverage, min_purity=args.min_purity)
     if args.overlay:
         return overlays(raw, Path("report/figures/overlays"), n=args.overlay)
 
@@ -271,22 +301,26 @@ def main():
         for c in CLASSES:
             (out / s / c).mkdir(parents=True, exist_ok=True)
     counts = defaultdict(Counter)
+    sources: dict[str, set] = defaultdict(set)
     with open(out / "patches_index.csv", "w", newline="") as f:
         w = csv.writer(f)
-        w.writerow(["split", "clase", "archivo", "imagen_origen", "x", "y", "pureza"])
+        w.writerow(["split", "clase", "archivo", "imagen_origen", "x", "y", "pureza", "cobertura"])
         for k, (img_p, mask_p) in enumerate(ps, 1):
             s = split_of[img_p.stem]
-            for cls, x, y, pur, tile in extract(img_p, mask_p, args.patch, args.stride, args.min_purity, args.downscale):
+            for cls, x, y, pur, cov, tile in extract(img_p, mask_p, args.patch, args.stride,
+                                                     args.min_coverage, args.min_purity, args.downscale):
                 name = f"{img_p.stem}_{x}_{y}.png"
                 Image.fromarray(tile).save(out / s / cls / name)
-                w.writerow([s, cls, name, img_p.name, x, y, f"{pur:.3f}"])
+                w.writerow([s, cls, name, img_p.name, x, y, f"{pur:.3f}", f"{cov:.3f}"])
                 counts[s][cls] += 1
+                sources[cls].add(img_p.stem)
             if k % 50 == 0:
                 print(f"{k}/{len(ps)} imágenes procesadas")
 
-    print(f"\n{'clase':15s} {'train':>8s} {'holdout':>8s}")
+    print(f"\n{'clase':15s} {'train':>8s} {'holdout':>8s}  {'imgs_origen':>11s}")
     for c in CLASSES:
-        print(f"{c:15s} {counts['train'][c]:8d} {counts['holdout'][c]:8d}")
+        print(f"{c:15s} {counts['train'][c]:8d} {counts['holdout'][c]:8d}  {len(sources[c]):11d}")
+    print("\nimgs_origen = nº de regiones distintas de las que salen los parches (diversidad real).")
 
 
 if __name__ == "__main__":
