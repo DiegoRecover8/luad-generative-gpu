@@ -8,6 +8,7 @@ transformers>=4.40
 safetensors
 numpy
 scipy
+h5py
 pillow
 pyyaml
 tqdm
