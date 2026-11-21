@@ -39,15 +39,21 @@ from luad_gen import CLASSES  # noqa: E402
 Image.MAX_IMAGE_PIXELS = None
 DEFAULT_RAW = "data/raw/LUAD/anorakGradingData/10016027/trainset"
 
-# Valor de la máscara -> clase. ⚠️ PENDIENTE DE CONFIRMAR con `--inspect` y el README del dataset.
-# Los valores que no aparecen aquí (fondo, no tumoral, cribiforme...) se ignoran.
+# Valor de la máscara -> clase.
+# Fuente: repositorio oficial de ANORAK (github.com/xi11/AIgrading, inference_slide/ss1_final.py y
+# predict_gp.py): 0 fondo, 1 cribiforme, 2 micropapilar, 3 sólido, 4 papilar, 5 acinar, 6 lepídico.
+# Esa tabla es la de la SALIDA del modelo; se asume que las máscaras de entrenamiento usan la misma.
+# ⚠️ Verificar visualmente con `--preview` antes de generar los parches.
+# 0 (fondo / no tumoral) y 1 (cribiforme, no es uno de los 5 patrones del enunciado) se ignoran.
 LABEL_MAP: dict[int, str] = {
-    # 1: "lepidic",
-    # 2: "acinar",
-    # 3: "papillary",
-    # 4: "micropapillary",
-    # 5: "solid",
+    2: "micropapillary",
+    3: "solid",
+    4: "papillary",
+    5: "acinar",
+    6: "lepidic",
 }
+ALL_VALUES_HINT = {0: "fondo?", 1: "cribiforme?", 2: "micropapilar?", 3: "sólido?",
+                   4: "papilar?", 5: "acinar?", 6: "lepídico?"}
 
 
 # ----------------------------------------------------------------------------- lectura
@@ -113,6 +119,52 @@ def inspect(raw: Path, n: int = 15):
     print("\n-> Con esto y el README/MetaData del dataset rellenamos LABEL_MAP.")
 
 
+# ----------------------------------------------------------------------------- verificación visual
+def preview(raw: Path, out_png: Path, per_value: int = 8, patch: int = 256, seed: int = 0):
+    """Lámina con `per_value` parches puros (≥90 %) de cada valor de máscara, una fila por valor.
+
+    Sirve para comprobar a ojo qué patrón es cada número antes de fiarse de LABEL_MAP.
+    """
+    from PIL import ImageDraw
+
+    rng = random.Random(seed)
+    ps = pairs(raw)
+    rng.shuffle(ps)
+    found: dict[int, list[np.ndarray]] = defaultdict(list)
+    per_img: Counter = Counter()
+    for img_p, mask_p in ps:
+        m = load_mask(mask_p)
+        arr = None
+        H, W = m.shape
+        for y in range(0, H - patch + 1, patch):
+            for x in range(0, W - patch + 1, patch):
+                win = m[y:y + patch, x:x + patch]
+                vals, cnt = np.unique(win, return_counts=True)
+                v, pur = int(vals[cnt.argmax()]), cnt.max() / win.size
+                # como mucho 2 parches por imagen y valor, para ver variedad
+                if pur < 0.9 or len(found[v]) >= per_value or per_img[(v, img_p.stem)] >= 2:
+                    continue
+                if arr is None:
+                    arr = np.asarray(Image.open(img_p).convert("RGB"))
+                found[v].append(arr[y:y + patch, x:x + patch])
+                per_img[(v, img_p.stem)] += 1
+        if all(len(found[v]) >= per_value for v in range(7)):
+            break
+
+    values = sorted(v for v in found if found[v])
+    th, label_w = 160, 170
+    sheet = Image.new("RGB", (label_w + per_value * th, len(values) * th), "white")
+    draw = ImageDraw.Draw(sheet)
+    for r, v in enumerate(values):
+        draw.text((8, r * th + th // 2 - 14), f"valor {v}\n{ALL_VALUES_HINT.get(v, '')}", fill="black")
+        for c, tile in enumerate(found[v][:per_value]):
+            sheet.paste(Image.fromarray(tile).resize((th, th)), (label_w + c * th, r * th))
+    out_png.parent.mkdir(parents=True, exist_ok=True)
+    sheet.save(out_png)
+    print(f"Lámina guardada en {out_png}  (parches encontrados por valor: "
+          f"{ {v: len(found[v]) for v in values} })")
+
+
 # ----------------------------------------------------------------------------- recorte
 def extract(img_p: Path, mask_p: Path, patch: int, stride: int, min_purity: float, downscale: int):
     im = Image.open(img_p).convert("RGB")
@@ -139,6 +191,7 @@ def main():
     ap.add_argument("--raw", default=DEFAULT_RAW)
     ap.add_argument("--out", default="data/processed")
     ap.add_argument("--inspect", action="store_true")
+    ap.add_argument("--preview", action="store_true", help="lámina de parches por valor de máscara")
     ap.add_argument("--patch", type=int, default=256)
     ap.add_argument("--stride", type=int, default=128, help="128 = solapamiento del 50%%")
     ap.add_argument("--min_purity", type=float, default=0.9)
@@ -150,8 +203,8 @@ def main():
 
     if args.inspect:
         return inspect(raw)
-    if not LABEL_MAP:
-        sys.exit("LABEL_MAP está vacío: ejecuta primero --inspect y rellénalo en este script.")
+    if args.preview:
+        return preview(raw, Path("report/figures/preview_valores_mascara.png"))
 
     ps = pairs(raw)
     rng = random.Random(args.seed)
