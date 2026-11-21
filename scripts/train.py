@@ -40,11 +40,14 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", default="configs/default.yaml")
     ap.add_argument("--max_steps", type=int, default=None)
+    ap.add_argument("--output_dir", default=None, help="p. ej. una carpeta de Google Drive")
     args = ap.parse_args()
 
     cfg = load_config(args.config)
     if args.max_steps:
         cfg["train"]["max_steps"] = args.max_steps
+    if args.output_dir:
+        cfg["train"]["output_dir"] = args.output_dir
     set_seed(cfg["seed"])
     device = get_device()
     tc, mc, dc = cfg["train"], cfg["model"], cfg["data"]
@@ -54,7 +57,8 @@ def main():
     # ---------------- datos (muestreo balanceado por clase)
     ds = LUADPatches(Path(dc["processed_dir"]) / "train", dc["classes"], dc["image_size"])
     print("Parches por clase:", ds.class_counts())
-    sampler = WeightedRandomSampler(ds.sample_weights(), num_samples=len(ds), replacement=True)
+    sampler = WeightedRandomSampler(ds.sample_weights(dc.get("class_balance", "sqrt")),
+                                    num_samples=len(ds), replacement=True)
     dl = DataLoader(ds, batch_size=tc["batch_size"], sampler=sampler, num_workers=dc["num_workers"],
                     pin_memory=device.type == "cuda", drop_last=True, persistent_workers=dc["num_workers"] > 0)
 

@@ -102,3 +102,18 @@ Elegimos **Latent Flow Matching con UNet condicionado** porque:
 - La librería `diffusers` da el VAE y el UNet ya probados, así que nuestro código se centra en lo importante.
 - Alternativas para comentar en el informe: DDPM (más pasos y más lento), DiT (mejor, pero necesita más
   datos y más GPU) y StyleGAN2-ADA (muy rápido, pero más inestable y con riesgo de *mode collapse*).
+
+## 9. Decisiones sobre los datos (para el informe)
+
+| Decisión | Motivo |
+|---|---|
+| Etiquetas: 2 micropapilar, 3 sólido, 4 papilar, 5 acinar, 6 lepídico; se descartan 0 y 1 (cribiforme) | Tabla del repositorio oficial de ANORAK, verificada visualmente con `--overlay` |
+| El 0 no es solo fondo: también es tumor **sin anotar** | Las anotaciones son dispersas y ceñidas al epitelio |
+| Parche válido: ≥30 % anotado y ≥90 % de lo anotado de un único patrón | Exigir el 90 % del parche entero eliminaba el lepídico (capa fina) y el contexto aéreo que define al micropapilar |
+| Split train/holdout **por región**, no por parche | Los parches vecinos solapan: si cayeran en los dos lados habría fuga de datos y métricas falsamente buenas |
+| Muestreo ∝ 1/√n por clase | Con 1/n, cada parche micropapilar se vería unas 16 veces más que uno sólido (riesgo de memorizar); con √n, unas 4 veces |
+| FID, KID, precision y recall contra train+holdout; DCR con holdout frente a train | El holdout de micropapilar tiene solo 66 parches: el FID sería muy ruidoso. El DCR vigila la copia |
+| Se añade KID | Es insesgado con pocas muestras, a diferencia del FID |
+
+Parches obtenidos (train / holdout / regiones de origen): lepídico 4831/406/88 · acinar 5578/662/202 ·
+papilar 4256/345/137 · **micropapilar 551/66/87** · sólido 8822/742/113.

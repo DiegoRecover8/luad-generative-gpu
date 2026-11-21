@@ -58,7 +58,15 @@ class LUADPatches(Dataset):
             counts[self.classes[y]] += 1
         return counts
 
-    def sample_weights(self):
-        """Pesos inversos a la frecuencia: compensa que micropapilar sea <5% del dataset."""
+    def sample_weights(self, mode: str = "sqrt"):
+        """Pesos de muestreo por parche para compensar el desbalanceo de clases.
+
+        - "none":    cada clase se ve en proporción a su tamaño (micropapilar ≈ 2 %).
+        - "inverse": todas las clases por igual; un parche micropapilar se repite ~16x más
+                     que uno sólido -> riesgo alto de MEMORIZAR la clase rara.
+        - "sqrt":    término medio (peso ∝ 1/√n): micropapilar pasa de ~2 % a ~7 % de los
+                     ejemplos y solo se repite ~4x más que sólido. Es el valor por defecto.
+        """
         counts = self.class_counts()
-        return [1.0 / counts[self.classes[y]] for _, y in self.samples]
+        power = {"none": 0.0, "sqrt": 0.5, "inverse": 1.0}[mode]
+        return [counts[self.classes[y]] ** -power for _, y in self.samples]

@@ -5,8 +5,12 @@ data:
   processed_dir: data/processed        # data/processed/{train,holdout}/<clase>/*.png
   classes: [lepidic, acinar, papillary, micropapillary, solid]
   image_size: 256
-  holdout_fraction: 0.1                # parches reales reservados para FID/DCR (no se entrenan)
+  holdout_fraction: 0.1                # fracción de REGIONES reservadas (no se entrenan); ver prepare_data.py
+  class_balance: sqrt                  # none | sqrt | inverse  (ver LUADPatches.sample_weights)
   num_workers: 4
+  # Parches obtenidos (train / holdout / regiones de origen), criterio cobertura ≥0.3 y pureza ≥0.9:
+  #   lepidic 4831/406/88 · acinar 5578/662/202 · papillary 4256/345/137
+  #   micropapillary 551/66/87 · solid 8822/742/113
 
 model:
   # Latent Diffusion: VAE preentrenado (congelado) + UNet condicionado por clase.
@@ -40,5 +44,8 @@ eval:
   real_dir: data/processed/holdout
   train_dir: data/processed/train
   fake_dir: outputs/gallery
+  reference: all                       # all = train+holdout como referencia de FID/KID/precision/recall
+                                       # (holdout de micropapilar = 66 parches: FID muy ruidoso)
   nearest_k: 5
+  cache_dir: results/feature_cache     # embeddings de reales, se calculan una vez
   results_csv: results/metrics.csv
