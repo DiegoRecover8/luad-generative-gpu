@@ -16,8 +16,9 @@ y se mide el rendimiento en GPU.
 configs/default.yaml     hiperparámetros (semilla, modelo, entrenamiento, muestreo, evaluación)
 src/luad_gen/            código de librería: datos, modelo y utilidades
 scripts/
-  prepare_data.py        data/raw -> data/processed/{train,holdout}/<clase>
-  train.py               entrenamiento (AMP, gradient accumulation, EMA y profiling)
+  prepare_data.py        data/raw -> data/processed/{train,holdout}/<clase>  (+ --inspect/--preview/--overlay)
+  encode_latents.py      codifica los parches con el VAE UNA vez -> data/latents_train.pt
+  train.py               entrenamiento sobre latentes en GPU (AMP, grad. accumulation, EMA, --resume)
   sample.py              galería de 200 parches × 5 clases, con img/s y VRAM
   evaluate.py            FID, precision, recall y DCR por clase y global
   profile_steps.sh       comparación calidad/velocidad con 10, 20 y 50 pasos
@@ -31,8 +32,9 @@ data/, checkpoints/, outputs/   NO se suben (ver .gitignore)
 
 ```bash
 pip install -r requirements.txt
-python scripts/prepare_data.py --raw data/raw --out data/processed
-python scripts/train.py --config configs/default.yaml --max_steps 200   # prueba rápida
+python scripts/prepare_data.py
+python scripts/encode_latents.py --config configs/default.yaml
+python scripts/train.py --config configs/default.yaml --max_steps 300   # prueba rápida
 python scripts/train.py --config configs/default.yaml                   # entrenamiento completo
 python scripts/sample.py --config configs/default.yaml
 python scripts/evaluate.py --config configs/default.yaml

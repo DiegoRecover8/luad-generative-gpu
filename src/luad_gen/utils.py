@@ -9,8 +9,13 @@ import numpy as np
 import yaml
 
 
-def set_seed(seed: int) -> None:
-    """Fija todas las semillas para que el experimento sea reproducible (20% de la nota)."""
+def set_seed(seed: int, deterministic: bool = False) -> None:
+    """Fija todas las semillas para que el experimento sea reproducible (20% de la nota).
+
+    deterministic=True obliga a cuDNN a usar solo algoritmos deterministas (resultado idéntico bit a bit)
+    pero desactiva el autotuning de convoluciones y es bastante más lento. Por defecto se prioriza la
+    velocidad: con la misma semilla los resultados son equivalentes, aunque no idénticos al último decimal.
+    """
     import torch
 
     random.seed(seed)
@@ -18,8 +23,8 @@ def set_seed(seed: int) -> None:
     torch.manual_seed(seed)
     torch.cuda.manual_seed_all(seed)
     os.environ["PYTHONHASHSEED"] = str(seed)
-    torch.backends.cudnn.benchmark = False
-    torch.backends.cudnn.deterministic = True
+    torch.backends.cudnn.benchmark = not deterministic
+    torch.backends.cudnn.deterministic = deterministic
 
 
 def get_device():

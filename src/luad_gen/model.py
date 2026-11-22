@@ -41,8 +41,11 @@ def encode(vae: AutoencoderKL, x: torch.Tensor, scale: float) -> torch.Tensor:
 
 
 @torch.no_grad()
-def decode(vae: AutoencoderKL, z: torch.Tensor, scale: float) -> torch.Tensor:
-    return vae.decode(z / scale).sample.clamp(-1, 1)
+def decode(vae: AutoencoderKL, z: torch.Tensor, scale: float, chunk: int = 8) -> torch.Tensor:
+    """Decodifica por trozos: el bloque de atención del decoder reserva varios GB de golpe con lotes
+    grandes (los avisos de OOM de la prueba de humo salían de aquí)."""
+    outs = [vae.decode(part / scale).sample.clamp(-1, 1) for part in z.split(chunk)]
+    return torch.cat(outs)
 
 
 # ---------------------------------------------------------------- Flow Matching (Rectified Flow)

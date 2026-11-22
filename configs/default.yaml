@@ -7,7 +7,8 @@ data:
   image_size: 256
   holdout_fraction: 0.1                # fracción de REGIONES reservadas (no se entrenan); ver prepare_data.py
   class_balance: sqrt                  # none | sqrt | inverse  (ver LUADPatches.sample_weights)
-  num_workers: 4
+  num_workers: 2                       # Colab tiene 2 CPU
+  latent_cache: data/latents_train.pt  # lo genera scripts/encode_latents.py (una vez)
   # Parches obtenidos (train / holdout / regiones de origen), criterio cobertura ≥0.3 y pureza ≥0.9:
   #   lepidic 4831/406/88 · acinar 5578/662/202 · papillary 4256/345/137
   #   micropapillary 551/66/87 · solid 8822/742/113
@@ -26,7 +27,9 @@ train:
   batch_size: 32
   grad_accum_steps: 2                  # batch efectivo = 64
   lr: 1.0e-4
-  max_steps: 60000
+  max_steps: 30000                     # ajustar tras medir s/paso en la GPU real
+  deterministic: false                 # true = bit a bit idéntico, pero cuDNN mucho más lento
+  log_every: 50                        # -> train_log.csv (curva de pérdida e img/s)
   mixed_precision: fp16                # fp16 (T4) | bf16 (A100) | no
   ema_decay: 0.9999
   save_every: 5000

@@ -65,8 +65,9 @@ Con datos sintéticos se pueden **rebalancear** los datasets y entrenar mejores 
 | 0 | Montar el entorno (Colab con GPU + clonar repo + `pip install -r requirements.txt`) | `notebooks/colab_runner.ipynb` | GPU visible |
 | 1 | Explorar el dataset: cuántos parches hay por clase, ver ejemplos y comprobar el desbalanceo | notebook | Figura para el informe |
 | 2 | Preparar los datos en `train/` y `holdout/` (90/10 estratificado, semilla fija) | `scripts/prepare_data.py` | `data/processed/` |
-| 3 | Prueba rápida de 200 pasos para comprobar que todo funciona | `train.py --max_steps 200` | Muestras en `checkpoints/` |
-| 4 | Entrenamiento completo (unas 6-10 h en T4 o 2-3 h en A100; se puede retomar por checkpoints) | `scripts/train.py` | Pesos EMA |
+| 3 | Codificar los parches con el VAE **una sola vez** (los latentes caben en la GPU) | `scripts/encode_latents.py` | `data/latents_train.pt` |
+| 4 | Prueba rápida de 300 pasos para medir s/paso y VRAM | `train.py --max_steps 300` | Muestras y `train_profile.txt` |
+| 5 | Entrenamiento completo (se reanuda con `--resume` si Colab se corta) | `scripts/train.py` | Pesos EMA + `train_log.csv` |
 | 5 | Generar la galería de 200 parches × 5 clases = 1.000 imágenes | `scripts/sample.py` | `outputs/gallery/` |
 | 6 | Evaluar FID (por clase y global), precision, recall y DCR | `scripts/evaluate.py` | `results/metrics.csv` |
 | 7 | Profiling: img/s y VRAM con 10, 20 y 50 pasos, y fp32 frente a fp16 | `scripts/profile_steps.sh` | Tabla calidad/velocidad |
@@ -117,3 +118,18 @@ Elegimos **Latent Flow Matching con UNet condicionado** porque:
 
 Parches obtenidos (train / holdout / regiones de origen): lepídico 4831/406/88 · acinar 5578/662/202 ·
 papilar 4256/345/137 · **micropapilar 551/66/87** · sólido 8822/742/113.
+
+## 10. Optimizaciones de GPU tras la primera prueba (para la sección de profiling)
+
+Primera prueba en una T4: **2,47 s/paso**, con la GPU casi siempre esperando. Causas y soluciones:
+
+| Problema | Solución | Concepto del Tema 5 |
+|---|---|---|
+| El VAE recodificaba 64 imágenes 256×256 en cada paso | `encode_latents.py`: se codifica una vez y los latentes (~400 MB) quedan **residentes en la memoria de la GPU** | Evitar transferencias CPU↔GPU; la GPU es buena en *throughput*, no esperando datos |
+| 2 CPU leyendo y decodificando PNG | Desaparece: el bucle no toca disco ni CPU | Cuello de botella de E/S, no de cómputo |
+| `cudnn.deterministic=True` | `deterministic: false` → cuDNN elige el algoritmo de convolución más rápido | Autotuning de *kernels* para la arquitectura concreta |
+| `loss.item()` en cada micro-paso | La pérdida se acumula en la GPU y se lee cada 50 pasos | Cada `.item()` es una **sincronización** CPU-GPU que rompe el solapamiento |
+| Avisos OOM al decodificar | Decodificación por trozos de 8 | La memoria de la GPU es limitada ("low memory") |
+| EMA sin calentamiento (muestras = red aleatoria) | Decay creciente `min(0.9999, (1+t)/(10+t))` | No es de GPU, pero afecta a la calidad |
+
+Comparar s/paso e img/s **antes y después** es un resultado directo para el informe.
