@@ -31,11 +31,16 @@ def main():
     ap.add_argument("--checkpoint", default=None)
     ap.add_argument("--steps", type=int, default=None)
     ap.add_argument("--out", default=None)
+    ap.add_argument("--guidance", type=float, default=None, help="escala de CFG (1 = sin guía)")
+    ap.add_argument("--n_per_class", type=int, default=None)
     args = ap.parse_args()
 
     cfg = load_config(args.config)
     sc, dc, mc = cfg["sample"], cfg["data"], cfg["model"]
     steps = args.steps or sc["num_steps"]
+    guidance = args.guidance if args.guidance is not None else sc["guidance_scale"]
+    if args.n_per_class:
+        sc["n_per_class"] = args.n_per_class
     out = Path(args.out or sc["output_dir"])
     set_seed(cfg["seed"])
     device = get_device()
@@ -59,7 +64,7 @@ def main():
                 torch.cuda.synchronize()
             t = time.time()
             with torch.autocast(device.type, dtype=torch.float16, enabled=device.type == "cuda"):
-                z = flow_matching_sample(unet, y, (b, 4, lat, lat), steps, sc["guidance_scale"], n_cls)
+                z = flow_matching_sample(unet, y, (b, 4, lat, lat), steps, guidance, n_cls)
                 imgs = decode(vae, z, mc["latent_scale"]) * 0.5 + 0.5
             if device.type == "cuda":
                 torch.cuda.synchronize()
@@ -71,6 +76,7 @@ def main():
 
     prof = {
         "steps": steps,
+        "guidance": guidance,
         "images": total,
         "throughput_img_s": total / t_total,
         "vram_peak_gb": torch.cuda.max_memory_allocated() / 1e9 if device.type == "cuda" else None,
@@ -78,7 +84,7 @@ def main():
     }
     print(json.dumps(prof, indent=2))
     Path("results").mkdir(exist_ok=True)
-    (Path("results") / f"sampling_profile_{steps}steps.json").write_text(json.dumps(prof, indent=2))
+    (Path("results") / f"sampling_profile_{steps}steps_g{guidance:g}.json").write_text(json.dumps(prof, indent=2))
 
 
 if __name__ == "__main__":

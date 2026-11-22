@@ -22,6 +22,8 @@ scripts/
   sample.py              galería de 200 parches × 5 clases, con img/s y VRAM
   evaluate.py            FID, precision, recall y DCR por clase y global
   profile_steps.sh       comparación calidad/velocidad con 10, 20 y 50 pasos
+  vae_recon.py           techo de calidad del VAE (reconstrucción de parches reales)
+  sweep_sampler.py       comparativa visual de pasos × guidance sin reentrenar
 notebooks/colab_runner.ipynb   ejecución completa en Google Colab (GPU)
 report/                  informe técnico (formato paper)
 results/                 métricas (CSV/JSON), que sí se suben al repo
