@@ -24,15 +24,15 @@ model:
 
 train:
   output_dir: checkpoints/run01
-  batch_size: 32
-  grad_accum_steps: 2                  # batch efectivo = 64
+  batch_size: 64                       # con latentes en GPU: 5 GB de VRAM en T4, sobra memoria
+  grad_accum_steps: 1                  # subir (y bajar batch_size) solo si falta VRAM
   lr: 1.0e-4
-  max_steps: 30000                     # ajustar tras medir s/paso en la GPU real
+  max_steps: 30000                     # T4: ~0,48 s/paso -> ~4 h en total (en varias sesiones con --resume)
   deterministic: false                 # true = bit a bit idéntico, pero cuDNN mucho más lento
   log_every: 50                        # -> train_log.csv (curva de pérdida e img/s)
   mixed_precision: fp16                # fp16 (T4) | bf16 (A100) | no
   ema_decay: 0.9999
-  save_every: 5000
+  save_every: 2500                     # ~20 min en T4: es lo máximo que se pierde si Colab se desconecta
   sample_every: 2500
 
 sample:
