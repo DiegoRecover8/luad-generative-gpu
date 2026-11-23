@@ -49,10 +49,24 @@ def decode(vae: AutoencoderKL, z: torch.Tensor, scale: float, chunk: int = 8) ->
 
 
 # ---------------------------------------------------------------- Flow Matching (Rectified Flow)
-def flow_matching_loss(unet, z0: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
+def sample_t(n: int, device, mode: str = "uniform") -> torch.Tensor:
+    """Instantes t ∈ (0,1) para el entrenamiento.
+
+    - "uniform":      t ~ U(0,1). Todos los niveles de ruido pesan igual.
+    - "logit_normal": t = sigmoid(N(0,1)). Concentra el entrenamiento en t intermedios, donde la tarea
+                      es más difícil y se decide la estructura; los extremos (casi ruido o casi imagen)
+                      son fáciles. Es la elección de Stable Diffusion 3 (Esser et al., 2024) para
+                      Rectified Flow, con mejor FID que el uniforme.
+    """
+    if mode == "logit_normal":
+        return torch.sigmoid(torch.randn(n, device=device))
+    return torch.rand(n, device=device)
+
+
+def flow_matching_loss(unet, z0: torch.Tensor, y: torch.Tensor, t_sampling: str = "uniform") -> torch.Tensor:
     """x_t = (1-t)·z0 + t·ruido ; el modelo predice la velocidad v = ruido - z0."""
     noise = torch.randn_like(z0)
-    t = torch.rand(z0.shape[0], device=z0.device)
+    t = sample_t(z0.shape[0], z0.device, t_sampling)
     tt = t.view(-1, 1, 1, 1)
     xt = (1 - tt) * z0 + tt * noise
     v_pred = unet(xt, t * 999, class_labels=y).sample

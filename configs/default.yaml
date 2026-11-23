@@ -21,6 +21,7 @@ model:
   unet_channels: [128, 256, 384, 512]
   layers_per_block: 2
   class_dropout: 0.1                   # para classifier-free guidance
+  t_sampling: uniform                  # uniform | logit_normal (SD3). Tramo 30k->60k: logit_normal
 
 train:
   output_dir: checkpoints/run01

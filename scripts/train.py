@@ -78,6 +78,7 @@ def main():
     ap.add_argument("--output_dir", default=None, help="p. ej. una carpeta de Google Drive")
     ap.add_argument("--resume", action="store_true", help="continúa desde output_dir/train_state.pt")
     ap.add_argument("--lr_decay_start", type=int, default=None, help="paso desde el que baja el LR")
+    ap.add_argument("--t_sampling", choices=["uniform", "logit_normal"], default=None)
     args = ap.parse_args()
 
     cfg = load_config(args.config)
@@ -87,6 +88,8 @@ def main():
         cfg["train"]["output_dir"] = args.output_dir
     if args.lr_decay_start is not None:
         cfg["train"]["lr_decay_start"] = args.lr_decay_start
+    if args.t_sampling is not None:
+        cfg["model"]["t_sampling"] = args.t_sampling
     tc, mc, dc = cfg["train"], cfg["model"], cfg["data"]
     set_seed(cfg["seed"], deterministic=tc.get("deterministic", False))
     device = get_device()
@@ -165,7 +168,7 @@ def main():
             drop = torch.rand(y.shape[0], device=device) < mc["class_dropout"]
             y = torch.where(drop, torch.full_like(y, n_cls), y)
             with torch.autocast(device.type, dtype=amp_dtype, enabled=use_amp):
-                loss = flow_matching_loss(unet, z0, y) / accum
+                loss = flow_matching_loss(unet, z0, y, mc.get("t_sampling", "uniform")) / accum
             scaler.scale(loss).backward()
             run_loss += loss.detach()
         scaler.unscale_(opt)
