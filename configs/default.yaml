@@ -27,6 +27,8 @@ train:
   batch_size: 64                       # con latentes en GPU: 5 GB de VRAM en T4, sobra memoria
   grad_accum_steps: 1                  # subir (y bajar batch_size) solo si falta VRAM
   lr: 1.0e-4
+  lr_decay_start: null                 # null = LR constante. Tramo 2 (30k->60k): 30000, baja lineal a lr_min
+  lr_min: 1.0e-5
   max_steps: 30000                     # T4: ~0,48 s/paso -> ~4 h en total (en varias sesiones con --resume)
   deterministic: false                 # true = bit a bit idéntico, pero cuDNN mucho más lento
   log_every: 50                        # -> train_log.csv (curva de pérdida e img/s)

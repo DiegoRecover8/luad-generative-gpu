@@ -40,6 +40,19 @@ def ema_update(ema, model, decay):
         pe.mul_(decay).add_(p.detach(), alpha=1 - decay)
 
 
+def lr_at(step: int, tc: dict) -> float:
+    """LR constante y, desde `lr_decay_start`, bajada lineal hasta `lr_min` en `max_steps`.
+
+    Bajar el LR al final ayuda a afinar el detalle fino: con LR alto los pesos "rebotan" alrededor
+    del óptimo. Si `lr_decay_start` es null, el LR es constante (como en el primer tramo de 30k pasos).
+    """
+    start, base = tc.get("lr_decay_start"), tc["lr"]
+    if start is None or step < start or tc["max_steps"] <= start:
+        return base
+    frac = min(1.0, (step - start) / (tc["max_steps"] - start))
+    return base + (tc.get("lr_min", 0.1 * base) - base) * frac
+
+
 def ema_decay_at(step: int, max_decay: float) -> float:
     """Warm-up de la EMA: al principio promedia pocos pasos y va subiendo hasta `max_decay`.
 
@@ -64,6 +77,7 @@ def main():
     ap.add_argument("--max_steps", type=int, default=None)
     ap.add_argument("--output_dir", default=None, help="p. ej. una carpeta de Google Drive")
     ap.add_argument("--resume", action="store_true", help="continúa desde output_dir/train_state.pt")
+    ap.add_argument("--lr_decay_start", type=int, default=None, help="paso desde el que baja el LR")
     args = ap.parse_args()
 
     cfg = load_config(args.config)
@@ -71,6 +85,8 @@ def main():
         cfg["train"]["max_steps"] = args.max_steps
     if args.output_dir:
         cfg["train"]["output_dir"] = args.output_dir
+    if args.lr_decay_start is not None:
+        cfg["train"]["lr_decay_start"] = args.lr_decay_start
     tc, mc, dc = cfg["train"], cfg["model"], cfg["data"]
     set_seed(cfg["seed"], deterministic=tc.get("deterministic", False))
     device = get_device()
@@ -123,10 +139,15 @@ def main():
     if device.type == "cuda":
         torch.cuda.reset_peak_memory_stats()
     accum, bs = tc["grad_accum_steps"], tc["batch_size"]
-    log_f = open(out / "train_log.csv", "a", newline="")
+    log_path = out / "train_log.csv"
+    if log_path.exists():  # migra registros de versiones anteriores (sin columna lr)
+        lines = log_path.read_text().splitlines()
+        if lines and lines[0] == "step,loss,img_per_s,elapsed_s":
+            log_path.write_text("\n".join([lines[0] + ",lr"] + [l + "," for l in lines[1:]]) + "\n")
+    log_f = open(log_path, "a", newline="")
     log = csv.writer(log_f)
     if log_f.tell() == 0:
-        log.writerow(["step", "loss", "img_per_s", "elapsed_s"])
+        log.writerow(["step", "loss", "img_per_s", "elapsed_s", "lr"])
     # La pérdida se acumula EN LA GPU: llamar a .item() en cada paso obliga a la CPU a esperar a la GPU
     # (sincronización) y rompe el solapamiento entre ambas. Solo se lee al registrar.
     start_step, t0, n_since = step, time.time(), 0
@@ -134,6 +155,9 @@ def main():
     log_every = tc.get("log_every", 50)
     pbar = tqdm(total=tc["max_steps"], initial=step)
     while step < tc["max_steps"]:
+        cur_lr = lr_at(step, tc)
+        for g in opt.param_groups:  # tras --resume, el LR guardado en el optimizador se sobrescribe
+            g["lr"] = cur_lr
         opt.zero_grad(set_to_none=True)
         for _ in range(accum):
             z0, y = bank.sample(bs)
@@ -157,7 +181,7 @@ def main():
             mean_loss = run_loss.item() / n_since
             el = time.time() - t0
             ips = (step - start_step) * bs * accum / el
-            log.writerow([step, f"{mean_loss:.5f}", f"{ips:.1f}", f"{el:.0f}"])
+            log.writerow([step, f"{mean_loss:.5f}", f"{ips:.1f}", f"{el:.0f}", f"{cur_lr:.2e}"])
             log_f.flush()
             pbar.set_postfix(loss=f"{mean_loss:.4f}", img_s=f"{ips:.0f}")
             run_loss.zero_()
