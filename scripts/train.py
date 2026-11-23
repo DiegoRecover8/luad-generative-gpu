@@ -102,9 +102,11 @@ def main():
         opt.load_state_dict(st["opt"])
         scaler.load_state_dict(st["scaler"])
         step = st["step"]
-        torch.set_rng_state(st["rng_cpu"])
+        # map_location=device también movió los estados del RNG a la GPU, pero PyTorch los exige
+        # como ByteTensor en CPU.
+        torch.set_rng_state(st["rng_cpu"].to("cpu", torch.uint8))
         if device.type == "cuda" and st.get("rng_cuda") is not None:
-            torch.cuda.set_rng_state(st["rng_cuda"])
+            torch.cuda.set_rng_state(st["rng_cuda"].to("cpu", torch.uint8))
         print(f"Reanudando desde el paso {step}")
     elif args.resume:
         print("No hay train_state.pt: se empieza desde cero.")
