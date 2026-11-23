@@ -54,4 +54,9 @@ bash scripts/profile_steps.sh
 
 ## Resultados
 
-_Pendiente: la tabla multiaxial se rellena desde `results/metrics.csv`._
+Modelo final (60k pasos, 20 pasos de ODE, guidance 2) en una T4. Detalle completo en [`docs/RESULTADOS.md`](docs/RESULTADOS.md).
+
+| | FID ↓ | KID×1000 ↓ | Precision ↑ | Recall ↑ | DCR | img/s muestreo | img/s entrenamiento |
+|---|---|---|---|---|---|---|---|
+| Modelo (60k) | 216,2 | 245,5 | 0,080 | 0,196 | 1,33 | 6,0 | 143 |
+| Techo del VAE | 32,2 | 13,7 | 0,844 | 0,720 | 1,04 | — | — |

@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import copy
 import csv
+import os
 import sys
 import time
 from pathlib import Path
@@ -147,10 +148,16 @@ def main():
         lines = log_path.read_text().splitlines()
         if lines and lines[0] == "step,loss,img_per_s,elapsed_s":
             log_path.write_text("\n".join([lines[0] + ",lr"] + [l + "," for l in lines[1:]]) + "\n")
-    log_f = open(log_path, "a", newline="")
-    log = csv.writer(log_f)
-    if log_f.tell() == 0:
-        log.writerow(["step", "loss", "img_per_s", "elapsed_s", "lr"])
+    def log_row(row):
+        # Se abre y cierra en cada escritura (+ fsync): en Google Drive montado, los datos que se
+        # quedan en un fichero abierto se pierden si Colab se desconecta de golpe (pasó entre 30k y 52k).
+        with open(log_path, "a", newline="") as f:
+            csv.writer(f).writerow(row)
+            f.flush()
+            os.fsync(f.fileno())
+
+    if not log_path.exists() or log_path.stat().st_size == 0:
+        log_row(["step", "loss", "img_per_s", "elapsed_s", "lr"])
     # La pérdida se acumula EN LA GPU: llamar a .item() en cada paso obliga a la CPU a esperar a la GPU
     # (sincronización) y rompe el solapamiento entre ambas. Solo se lee al registrar.
     start_step, t0, n_since = step, time.time(), 0
@@ -184,8 +191,7 @@ def main():
             mean_loss = run_loss.item() / n_since
             el = time.time() - t0
             ips = (step - start_step) * bs * accum / el
-            log.writerow([step, f"{mean_loss:.5f}", f"{ips:.1f}", f"{el:.0f}", f"{cur_lr:.2e}"])
-            log_f.flush()
+            log_row([step, f"{mean_loss:.5f}", f"{ips:.1f}", f"{el:.0f}", f"{cur_lr:.2e}"])
             pbar.set_postfix(loss=f"{mean_loss:.4f}", img_s=f"{ips:.0f}")
             run_loss.zero_()
             n_since = 0
@@ -193,10 +199,13 @@ def main():
             save_samples(ema, vae, out / f"samples_{step:06d}.png", n_cls, lat, device, mc["latent_scale"])
         if step % tc["save_every"] == 0 or step == tc["max_steps"]:
             save_state()
+            with open(out / "train_profile_partial.txt", "a") as f:  # sobrevive a desconexiones
+                el = time.time() - t0
+                f.write(f"paso={step} s/paso={el / max(step - start_step, 1):.3f} "
+                        f"VRAM_pico={torch.cuda.max_memory_allocated() / 1e9 if device.type == 'cuda' else float('nan'):.2f} GB\n")
             tag = "final" if step == tc["max_steps"] else f"step_{step:06d}"
             ema.save_pretrained(out / tag)
 
-    log_f.close()
     el = time.time() - t0
     done = max(step - start_step, 1)
     vram = torch.cuda.max_memory_allocated() / 1e9 if device.type == "cuda" else float("nan")
