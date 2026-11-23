@@ -65,14 +65,18 @@ def flow_matching_sample(unet, y: torch.Tensor, shape, steps: int, guidance: flo
     x = torch.randn(shape, device=y.device)
     ts = torch.linspace(1.0, 0.0, steps + 1, device=y.device)
     y_null = torch.full_like(y, null_id)
+    use_cfg = guidance != 1.0
+    if use_cfg:
+        # Las dos predicciones de CFG (con clase y con clase nula) van en UN solo lote de 2B:
+        # un único lanzamiento de la red ocupa mejor la GPU que dos lotes seguidos de tamaño B.
+        y_both = torch.cat([y, y_null])
     for i in range(steps):
         t, t_next = ts[i], ts[i + 1]
-        tb = t.expand(x.shape[0]) * 999
-        v_c = unet(x, tb, class_labels=y).sample
-        if guidance != 1.0:
-            v_u = unet(x, tb, class_labels=y_null).sample
+        if use_cfg:
+            tb = t.expand(2 * x.shape[0]) * 999
+            v_c, v_u = unet(torch.cat([x, x]), tb, class_labels=y_both).sample.chunk(2)
             v = v_u + guidance * (v_c - v_u)
         else:
-            v = v_c
+            v = unet(x, t.expand(x.shape[0]) * 999, class_labels=y).sample
         x = x + (t_next - t) * v
     return x

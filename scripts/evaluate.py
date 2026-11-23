@@ -37,6 +37,22 @@ from sklearn.neighbors import NearestNeighbors
 from luad_gen.utils import load_config
 
 
+_MODEL = None
+
+
+def _inception():
+    """InceptionV3 de clean-fid, cargado una sola vez. `get_folder_features` NO lo construye por sí
+    misma: si no se le pasa `model`, falla con "'NoneType' object is not callable"."""
+    global _MODEL
+    if _MODEL is None:
+        import torch
+        from cleanfid.features import build_feature_extractor
+
+        dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        _MODEL = (build_feature_extractor("clean", device=dev, use_dataparallel=False), dev)
+    return _MODEL
+
+
 def feats(folder: Path, cache_dir: Path | None = None) -> np.ndarray:
     """Embeddings InceptionV3 de una carpeta. Los de imágenes reales se guardan en caché."""
     if cache_dir is not None:
@@ -45,7 +61,9 @@ def feats(folder: Path, cache_dir: Path | None = None) -> np.ndarray:
         f = cache_dir / f"{folder.parent.name}_{folder.name}_{key}.npy"
         if f.exists():
             return np.load(f)
-    x = fid.get_folder_features(str(folder), mode="clean", num_workers=2, verbose=False)
+    model, dev = _inception()
+    x = fid.get_folder_features(str(folder), model=model, mode="clean", num_workers=2, device=dev,
+                                description=f"{folder.parent.name}/{folder.name} ", verbose=True)
     if cache_dir is not None:
         cache_dir.mkdir(parents=True, exist_ok=True)
         np.save(f, x)
@@ -90,7 +108,9 @@ def subsample(x: np.ndarray, n: int, seed: int = 0) -> np.ndarray:
 
 def row(tag, clase, f_ref, f_train, f_hold, f_fake, k, max_prdc=10_000):
     # prdc calcula distancias N×N entre reales: con 26k parches serían >5 GB de RAM -> submuestreo fijo
-    pr = compute_prdc(subsample(f_ref, max_prdc), f_fake, nearest_k=k)
+    ref = subsample(f_ref, max_prdc)
+    k = min(k, len(ref) - 2, len(f_fake) - 2)  # prdc necesita más de k+1 muestras por conjunto
+    pr = compute_prdc(ref, f_fake, nearest_k=k)
     return {
         "tag": tag, "clase": clase, "n_ref": len(f_ref), "n_fake": len(f_fake),
         "FID": fid_from_feats(f_ref, f_fake), "KIDx1000": kid_from_feats(f_ref, f_fake),
