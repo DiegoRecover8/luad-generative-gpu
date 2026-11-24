@@ -25,6 +25,7 @@ scripts/
   vae_recon.py           techo de calidad del VAE (reconstrucción de parches reales)
   sweep_sampler.py       comparativa visual de pasos × guidance sin reentrenar
 notebooks/colab_runner.ipynb   ejecución completa en Google Colab (GPU)
+notebooks/kaggle_run02.ipynb   run02 en Kaggle (Save & Run All, 12 h en segundo plano)
 report/                  informe técnico (formato paper)
 results/                 métricas (CSV/JSON), que sí se suben al repo
 data/, checkpoints/, outputs/   NO se suben (ver .gitignore)

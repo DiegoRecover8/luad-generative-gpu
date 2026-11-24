@@ -82,6 +82,9 @@ def main():
     ap.add_argument("--resume", action="store_true", help="continúa desde output_dir/train_state.pt")
     ap.add_argument("--lr_decay_start", type=int, default=None, help="paso desde el que baja el LR")
     ap.add_argument("--t_sampling", choices=["uniform", "logit_normal"], default=None)
+    ap.add_argument("--save_every", type=int, default=None, help="pasos entre guardados (estado + snapshot EMA)")
+    ap.add_argument("--time_limit_min", type=float, default=None,
+                    help="para limpiamente (guardando estado) al superar estos minutos; útil en Kaggle (12 h)")
     args = ap.parse_args()
 
     cfg = load_config(args.config)
@@ -93,6 +96,8 @@ def main():
         cfg["train"]["lr_decay_start"] = args.lr_decay_start
     if args.t_sampling is not None:
         cfg["model"]["t_sampling"] = args.t_sampling
+    if args.save_every is not None:
+        cfg["train"]["save_every"] = args.save_every
     tc, mc, dc = cfg["train"], cfg["model"], cfg["data"]
     set_seed(cfg["seed"], deterministic=tc.get("deterministic", False))
     device = get_device()
@@ -204,6 +209,14 @@ def main():
             n_since = 0
         if step % tc["sample_every"] == 0 or step == tc["max_steps"]:
             save_samples(ema, vae, out / f"samples_{step:06d}.png", n_cls, lat, device, mc["latent_scale"], bank.norm)
+        out_of_time = args.time_limit_min is not None and (time.time() - t0) / 60 > args.time_limit_min
+        if out_of_time and step % tc["save_every"] != 0 and step != tc["max_steps"]:
+            save_state()
+            ema.save_pretrained(out / "latest")
+            save_latent_norm(bank.norm, out / "latest")
+            print(f"\nLímite de tiempo ({args.time_limit_min:.0f} min) alcanzado en el paso {step}: estado guardado. "
+                  "Vuelve a lanzar con --resume para continuar.")
+            break
         if step % tc["save_every"] == 0 or step == tc["max_steps"]:
             save_state()
             with open(out / "train_profile_partial.txt", "a") as f:  # sobrevive a desconexiones
@@ -213,6 +226,9 @@ def main():
             tag = "final" if step == tc["max_steps"] else f"step_{step:06d}"
             ema.save_pretrained(out / tag)
             save_latent_norm(bank.norm, out / tag)
+            if out_of_time:
+                print(f"\nLímite de tiempo alcanzado en el paso {step}: estado guardado. Relanza con --resume.")
+                break
 
     el = time.time() - t0
     done = max(step - start_step, 1)
