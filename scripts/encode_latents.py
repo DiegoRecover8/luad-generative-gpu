@@ -26,7 +26,7 @@ import torch
 from torch.utils.data import DataLoader
 from tqdm import tqdm
 
-from luad_gen.data import LUADPatches
+from luad_gen.data import LUADPatches, dihedral
 from luad_gen.model import build_vae
 from luad_gen.utils import get_device, load_config, set_seed
 
@@ -37,11 +37,14 @@ def main():
     ap.add_argument("--config", default="configs/default.yaml")
     ap.add_argument("--out", default=None)
     ap.add_argument("--batch_size", type=int, default=64)
+    ap.add_argument("--orientations", type=int, choices=[1, 8], default=None,
+                    help="8 = codificar las 8 simetrías de cada parche girando la IMAGEN (run02)")
     args = ap.parse_args()
 
     cfg = load_config(args.config)
     dc, mc = cfg["data"], cfg["model"]
     out = Path(args.out or dc["latent_cache"])
+    n_or = args.orientations or dc.get("orientations", 1)
     set_seed(cfg["seed"])
     device = get_device()
 
@@ -52,25 +55,40 @@ def main():
     vae = build_vae(mc["vae"], device)
     use_fp16 = device.type == "cuda"
 
-    means, stds, labels = [], [], []
+    # Reserva previa (N, O, 4, h, w) en fp16: con 8 orientaciones son ~3,2 GB y así no se duplica la
+    # memoria al concatenar.
+    lat = dc["image_size"] // 8
+    mean_all = torch.empty((len(ds), n_or, 4, lat, lat), dtype=torch.float16)
+    std_all = torch.empty_like(mean_all)
+    labels = torch.empty(len(ds), dtype=torch.long)
+    i = 0
     t0 = time.time()
-    for x, y in tqdm(dl, desc="codificando"):
-        with torch.autocast(device.type, dtype=torch.float16, enabled=use_fp16):
-            dist = vae.encode(x.to(device, non_blocking=True)).latent_dist
-        means.append(dist.mean.half().cpu())
-        stds.append(dist.std.half().cpu())
-        labels.append(y)
+    for x, y in tqdm(dl, desc=f"codificando x{n_or}"):
+        x = x.to(device, non_blocking=True)  # cada PNG se lee UNA vez; los giros se hacen en la GPU
+        b = x.shape[0]
+        for o in range(n_or):
+            xo = dihedral(x, torch.full((b,), o, device=device))
+            with torch.autocast(device.type, dtype=torch.float16, enabled=use_fp16):
+                dist = vae.encode(xo).latent_dist
+            mean_all[i:i + b, o] = dist.mean.half().cpu()
+            std_all[i:i + b, o] = dist.std.half().cpu()
+        labels[i:i + b] = y
+        i += b
     elapsed = time.time() - t0
 
+    if n_or == 1:  # formato run01 (N, 4, h, w)
+        mean_all, std_all = mean_all[:, 0], std_all[:, 0]
     bank = {
-        "mean": torch.cat(means), "std": torch.cat(stds), "labels": torch.cat(labels),
+        "mean": mean_all, "std": std_all, "labels": labels, "orientations": n_or,
         "classes": dc["classes"], "latent_scale": mc["latent_scale"], "vae": mc["vae"],
         "files": [str(p.relative_to(ds.root)) for p, _ in ds.samples],
     }
     out.parent.mkdir(parents=True, exist_ok=True)
     torch.save(bank, out)
     mb = (bank["mean"].numel() + bank["std"].numel()) * 2 / 1e6
-    print(f"{len(ds)} parches en {elapsed:.0f} s ({len(ds) / elapsed:.0f} img/s) -> {out} ({mb:.0f} MB)")
+    n_enc = len(ds) * n_or
+    print(f"{len(ds)} parches x {n_or} orientaciones = {n_enc} codificaciones en {elapsed:.0f} s "
+          f"({n_enc / elapsed:.0f} img/s) -> {out} ({mb:.0f} MB)")
     if not torch.isfinite(bank["mean"].float()).all():
         sys.exit("ERROR: hay NaN/inf en los latentes (VAE en fp16). Repite con CUDA desactivando autocast.")
 

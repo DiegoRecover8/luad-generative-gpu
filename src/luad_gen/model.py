@@ -10,8 +10,34 @@ Idea (para explicarla en el informe):
 """
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import torch
 from diffusers import AutoencoderKL, UNet2DModel
+
+NORM_FILE = "latent_norm.json"
+
+
+def save_latent_norm(norm: dict | None, folder) -> None:
+    """Guarda la normalización por canal junto al checkpoint (necesaria para decodificar)."""
+    if norm is not None:
+        Path(folder).mkdir(parents=True, exist_ok=True)
+        (Path(folder) / NORM_FILE).write_text(json.dumps(norm, indent=2))
+
+
+def load_latent_norm(folder) -> dict | None:
+    p = Path(folder) / NORM_FILE
+    return json.loads(p.read_text()) if p.exists() else None
+
+
+def denormalize(z: torch.Tensor, norm: dict | None) -> torch.Tensor:
+    """Deshace latent_norm='channel': z_vae = z·σ_c + μ_c. Sin normalización, no hace nada."""
+    if norm is None:
+        return z
+    shift = torch.tensor(norm["shift"], device=z.device, dtype=z.dtype).view(1, -1, 1, 1)
+    scale = torch.tensor(norm["scale"], device=z.device, dtype=z.dtype).view(1, -1, 1, 1)
+    return z * scale + shift
 
 
 def build_vae(name: str, device) -> AutoencoderKL:

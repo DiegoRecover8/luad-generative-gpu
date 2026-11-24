@@ -31,7 +31,8 @@ from torchvision.utils import save_image
 from tqdm import tqdm
 
 from luad_gen.data import LatentBank
-from luad_gen.model import build_unet, build_vae, decode, flow_matching_loss, flow_matching_sample
+from luad_gen.model import (build_unet, build_vae, decode, denormalize, flow_matching_loss,
+                            flow_matching_sample, save_latent_norm)
 from luad_gen.utils import get_device, load_config, save_config, set_seed
 
 
@@ -64,9 +65,10 @@ def ema_decay_at(step: int, max_decay: float) -> float:
 
 
 @torch.no_grad()
-def save_samples(model, vae, path, n_cls, lat, device, scale):
+def save_samples(model, vae, path, n_cls, lat, device, scale, norm=None):
     yy = torch.arange(n_cls, device=device).repeat_interleave(4)  # una fila por clase
     z = flow_matching_sample(model, yy, (len(yy), 4, lat, lat), steps=20, guidance=2.0, null_id=n_cls)
+    z = denormalize(z, norm)
     with torch.autocast(device.type, dtype=torch.float16, enabled=device.type == "cuda"):
         imgs = decode(vae, z, scale) * 0.5 + 0.5
     save_image(imgs.float(), path, nrow=4)
@@ -98,8 +100,13 @@ def main():
     save_config(cfg, out)
 
     # ---------------- datos: latentes en GPU
-    bank = LatentBank(dc["latent_cache"], device, dc.get("class_balance", "sqrt"))
-    print(f"Latentes: {len(bank)} | por clase: {bank.counts} | balance: {dc.get('class_balance', 'sqrt')}")
+    bank = LatentBank(dc["latent_cache"], device, dc.get("class_balance", "sqrt"), mc.get("latent_norm", "none"))
+    print(f"Latentes: {len(bank)} parches x {bank.n_orient} orientaciones | por clase: {bank.counts} | "
+          f"balance: {dc.get('class_balance', 'sqrt')} | t: {mc.get('t_sampling', 'uniform')}")
+    if bank.norm is not None:
+        print("Normalización por canal  media:", [round(v, 3) for v in bank.norm["shift"]],
+              " desv.:", [round(v, 3) for v in bank.norm["scale"]])
+    save_latent_norm(bank.norm, out)
 
     # ---------------- modelo
     n_cls, lat = len(dc["classes"]), dc["image_size"] // 8
@@ -196,7 +203,7 @@ def main():
             run_loss.zero_()
             n_since = 0
         if step % tc["sample_every"] == 0 or step == tc["max_steps"]:
-            save_samples(ema, vae, out / f"samples_{step:06d}.png", n_cls, lat, device, mc["latent_scale"])
+            save_samples(ema, vae, out / f"samples_{step:06d}.png", n_cls, lat, device, mc["latent_scale"], bank.norm)
         if step % tc["save_every"] == 0 or step == tc["max_steps"]:
             save_state()
             with open(out / "train_profile_partial.txt", "a") as f:  # sobrevive a desconexiones
@@ -205,6 +212,7 @@ def main():
                         f"VRAM_pico={torch.cuda.max_memory_allocated() / 1e9 if device.type == 'cuda' else float('nan'):.2f} GB\n")
             tag = "final" if step == tc["max_steps"] else f"step_{step:06d}"
             ema.save_pretrained(out / tag)
+            save_latent_norm(bank.norm, out / tag)
 
     el = time.time() - t0
     done = max(step - start_step, 1)

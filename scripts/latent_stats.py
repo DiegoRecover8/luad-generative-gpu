@@ -21,7 +21,11 @@ def main():
 
     b = torch.load(args.bank, map_location="cpu")
     g = torch.Generator().manual_seed(0)
-    mean, std = b["mean"].float(), b["std"].float()
+    mean, std = b["mean"], b["std"]
+    if mean.dim() == 5:  # banco con varias orientaciones (run02): se usa una muestra de 4000 parches
+        idx = torch.randperm(mean.shape[0], generator=g)[:4000]
+        mean, std = mean[idx].flatten(0, 1), std[idx].flatten(0, 1)
+    mean, std = mean.float(), std.float()
     z = (mean + std * torch.randn(mean.shape, generator=g)) * b["latent_scale"]  # como en el entrenamiento
 
     s, m = z.std().item(), z.mean().item()

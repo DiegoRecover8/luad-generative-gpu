@@ -26,7 +26,7 @@ from diffusers import UNet2DModel
 from PIL import Image, ImageDraw
 from torchvision.utils import make_grid
 
-from luad_gen.model import build_vae, decode, flow_matching_sample
+from luad_gen.model import build_vae, decode, denormalize, flow_matching_sample, load_latent_norm
 from luad_gen.utils import get_device, load_config, set_seed
 
 
@@ -45,7 +45,9 @@ def main():
     set_seed(cfg["seed"])
     device = get_device()
     vae = build_vae(mc["vae"], device)
-    unet = UNet2DModel.from_pretrained(args.checkpoint or cfg["sample"]["checkpoint"]).to(device).eval()
+    ckpt = args.checkpoint or cfg["sample"]["checkpoint"]
+    unet = UNet2DModel.from_pretrained(ckpt).to(device).eval()
+    norm = load_latent_norm(ckpt)
     n_cls, lat = len(dc["classes"]), dc["image_size"] // 8
     y = torch.arange(n_cls, device=device).repeat_interleave(4)
     use_fp16 = device.type == "cuda"
@@ -57,7 +59,7 @@ def main():
             t = time.time()
             with torch.autocast(device.type, dtype=torch.float16, enabled=use_fp16):
                 z = flow_matching_sample(unet, y, (len(y), 4, lat, lat), s, g, n_cls)
-                imgs = decode(vae, z, mc["latent_scale"]).float() * 0.5 + 0.5
+                imgs = decode(vae, denormalize(z, norm), mc["latent_scale"]).float() * 0.5 + 0.5
             grid = make_grid(imgs, nrow=4, padding=2, pad_value=1.0)
             arr = (grid.permute(1, 2, 0).cpu().numpy() * 255).astype("uint8")
             im = Image.fromarray(arr).resize((arr.shape[1] // 2, arr.shape[0] // 2))

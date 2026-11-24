@@ -21,7 +21,7 @@ from diffusers import UNet2DModel
 from torchvision.utils import save_image
 from tqdm import tqdm
 
-from luad_gen.model import build_vae, decode, flow_matching_sample
+from luad_gen.model import build_vae, decode, denormalize, flow_matching_sample, load_latent_norm
 from luad_gen.utils import get_device, load_config, set_seed
 
 
@@ -46,7 +46,10 @@ def main():
     device = get_device()
 
     vae = build_vae(mc["vae"], device)
-    unet = UNet2DModel.from_pretrained(args.checkpoint or sc["checkpoint"]).to(device).eval()
+    ckpt = args.checkpoint or sc["checkpoint"]
+    unet = UNet2DModel.from_pretrained(ckpt).to(device).eval()
+    norm = load_latent_norm(ckpt)
+    print("Normalización por canal:", "sí" if norm else "no")
     if device.type == "cuda":
         unet = unet.half()
         vae = vae.half()
@@ -65,7 +68,7 @@ def main():
             t = time.time()
             with torch.autocast(device.type, dtype=torch.float16, enabled=device.type == "cuda"):
                 z = flow_matching_sample(unet, y, (b, 4, lat, lat), steps, guidance, n_cls)
-                imgs = decode(vae, z, mc["latent_scale"]) * 0.5 + 0.5
+                imgs = decode(vae, denormalize(z, norm), mc["latent_scale"]) * 0.5 + 0.5
             if device.type == "cuda":
                 torch.cuda.synchronize()
             t_total += time.time() - t

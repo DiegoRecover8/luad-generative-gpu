@@ -9,6 +9,7 @@ data:
   class_balance: sqrt                  # none | sqrt | inverse  (ver LUADPatches.sample_weights)
   num_workers: 2                       # Colab tiene 2 CPU
   latent_cache: data/latents_train.pt  # lo genera scripts/encode_latents.py (una vez)
+  orientations: 1                      # run01: 1 orientación, aumento girando el LATENTE (incorrecto)
   # Parches obtenidos (train / holdout / regiones de origen), criterio cobertura ≥0.3 y pureza ≥0.9:
   #   lepidic 4831/406/88 · acinar 5578/662/202 · papillary 4256/345/137
   #   micropapillary 551/66/87 · solid 8822/742/113
@@ -22,6 +23,7 @@ model:
   layers_per_block: 2
   class_dropout: 0.1                   # para classifier-free guidance
   t_sampling: uniform                  # uniform | logit_normal (SD3). Tramo 30k->60k: logit_normal
+  latent_norm: none                    # none | channel
 
 train:
   output_dir: checkpoints/run01

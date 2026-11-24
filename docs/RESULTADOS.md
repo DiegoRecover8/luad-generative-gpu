@@ -84,3 +84,25 @@ Coste total: ~7,8 h de T4 (30k pasos a 0,48 s + 30k a 0,45 s), repartidas en var
   El "< 25 por clase" del enunciado es inalcanzable con 200 imágenes por clase, incluso para imágenes perfectas.
 - **DCR > 1 en todas las clases:** no hay memorización. Junto a la precision baja, indica que las imágenes caen fuera
   de la distribución real, no que sean "más originales".
+
+## 6. Causa del límite de run01: el aumento de datos en el espacio latente
+
+run01 aumentaba los datos girando/volteando el **latente** (7 de cada 8 muestras transformadas), suponiendo que
+equivale a girar la imagen. `vae_recon.py --compare_aug` lo comprueba con 866 parches reales del holdout
+y la misma transformación por parche:
+
+| GLOBAL | FID ↓ | KID×1000 ↓ | Precision ↑ | Recall ↑ | DCR |
+|---|---|---|---|---|---|
+| (a) girar la imagen → VAE | 33,2 | 15,5 | 0,742 | 0,732 | 1,05 |
+| (b) girar el latente → decoder (lo que hacía run01) | **237,1** | **266,0** | 0,037 | 0,042 | 1,37 |
+| Modelo run01 (60k) | 216,2 | 245,5 | 0,080 | 0,196 | 1,33 |
+
+**Parches reales con el latente girado dan peor FID que el propio modelo.** El VAE no es equivariante a giros:
+el decoder convierte esos latentes en texturas con vetas azules y blancas (`vae_recon_aug.png`, tercera fila de cada
+clase), el mismo aspecto "pictórico" de las muestras de run01. El generador aprendió bien una distribución de
+entrenamiento que ya estaba degradada → **la calidad de run01 estaba acotada por el aumento de datos, no por el
+modelo ni por el tiempo de entrenamiento**. Esto explica también por qué doblar los pasos (30k → 60k) apenas
+mejoró el FID.
+
+Corrección (run02, `configs/run02.yaml`): codificar las 8 orientaciones girando la **imagen** (24.038 × 8 latentes,
+~3,2 GB residentes en la GPU), normalización por canal y logit-normal + bajada de LR desde el principio.
