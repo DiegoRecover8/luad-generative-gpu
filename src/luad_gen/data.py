@@ -31,6 +31,18 @@ def build_transforms(image_size: int, augment: bool = True):
     )
 
 
+def dihedral(x: torch.Tensor, code: torch.Tensor) -> torch.Tensor:
+    """Aplica a cada elemento del lote (B,C,H,W) una de las 8 simetrías del cuadrado.
+
+    code ∈ {0..7}: bit 0 = voltear vertical, bit 1 = voltear horizontal, bit 2 = transponer.
+    Sirve igual para imágenes que para latentes (opera sobre las dos últimas dimensiones).
+    """
+    c = code.view(-1, 1, 1, 1)
+    x = torch.where(c % 2 == 1, x.flip(2), x)
+    x = torch.where((c // 2) % 2 == 1, x.flip(3), x)
+    return torch.where((c // 4) % 2 == 1, x.transpose(2, 3), x)
+
+
 class LatentBank:
     """Latentes precalculados (scripts/encode_latents.py), residentes ENTEROS en la memoria de la GPU.
 
@@ -57,16 +69,10 @@ class LatentBank:
         idx = torch.multinomial(self.weights, batch_size, replacement=True, generator=generator)
         mean, std = self.mean[idx].float(), self.std[idx].float()
         z = (mean + std * torch.randn_like(mean)) * self.scale
-        # Aumento diédrico (8 orientaciones) aplicado directamente al latente: el VAE es convolucional,
-        # así que girar/voltear el latente ≈ latente de la imagen girada/volteada.
-        b = z.shape[0]
-        flip_h = (torch.rand(b, device=z.device) < 0.5).view(-1, 1, 1, 1)
-        flip_w = (torch.rand(b, device=z.device) < 0.5).view(-1, 1, 1, 1)
-        transp = (torch.rand(b, device=z.device) < 0.5).view(-1, 1, 1, 1)
-        z = torch.where(flip_h, z.flip(2), z)
-        z = torch.where(flip_w, z.flip(3), z)
-        z = torch.where(transp, z.transpose(2, 3), z)
-        return z, self.labels[idx]
+        # Aumento diédrico (8 orientaciones) aplicado directamente al latente (run01).
+        # OJO: es solo aproximado, el VAE no es equivariante a giros. Ver scripts/vae_recon.py --compare_aug.
+        code = torch.randint(0, 8, (z.shape[0],), device=z.device)
+        return dihedral(z, code), self.labels[idx]
 
 
 class LUADPatches(Dataset):
