@@ -69,8 +69,17 @@ ya está saturada.
 | Latentes en GPU (32×2 acum.) | 0,48 | 130 | 5,0 GB | `encode_latents.py` + cuDNN benchmark + pérdida acumulada en GPU |
 | Latentes en GPU (64×1) | 0,45 | 141-143 | 6,2 GB | Sin acumulación de gradientes |
 
-**Aceleración ≈ 5,5×** y **la mitad de VRAM**. Codificación única de los latentes: 739 s (33 img/s, limitada
-por la lectura de PNG con 2 CPU) → 394 MB residentes en GPU.
+**Aceleración ≈ 5,5×** y **la mitad de VRAM**. Codificación única de los latentes: 739 s (33 img/s) → 394 MB
+residentes en GPU.
+
+**Corrección (medida en run02):** al principio atribuí los 33 img/s a la lectura de PNG con 2 CPU. En run02 cada PNG
+se lee una sola vez y se codifica 8 veces en la GPU, y la velocidad es la misma (192.304 codificaciones en 6.374 s
+= 30 img/s, T4 de Kaggle). **El cuello de botella es el encoder del VAE, no la CPU.** Esto también explica la
+versión inicial del entrenamiento: codificar 64 imágenes a ~30 img/s cuesta ~2,1 s de los 2,47 s por paso. La
+aceleración vino sobre todo de **sacar el VAE del bucle**.
+
+Coste del VAE a 256 px en una T4: encoder ~30 img/s, decoder ~13 img/s (~76 ms/imagen, ver §3). Ambos son mucho más
+lentos que el UNet en el espacio latente.
 Coste total: ~7,8 h de T4 (30k pasos a 0,48 s + 30k a 0,45 s), repartidas en varias sesiones con `--resume`.
 
 ## 5. Diagnóstico

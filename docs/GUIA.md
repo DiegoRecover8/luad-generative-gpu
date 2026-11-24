@@ -125,8 +125,8 @@ Primera prueba en una T4: **2,47 s/paso**, con la GPU casi siempre esperando. Ca
 
 | Problema | Solución | Concepto del Tema 5 |
 |---|---|---|
-| El VAE recodificaba 64 imágenes 256×256 en cada paso | `encode_latents.py`: se codifica una vez y los latentes (~400 MB) quedan **residentes en la memoria de la GPU** | Evitar transferencias CPU↔GPU; la GPU es buena en *throughput*, no esperando datos |
-| 2 CPU leyendo y decodificando PNG | Desaparece: el bucle no toca disco ni CPU | Cuello de botella de E/S, no de cómputo |
+| El VAE recodificaba 64 imágenes 256×256 en cada paso: ~2,1 s de los 2,47 s (encoder a ~30 img/s) | `encode_latents.py`: se codifica una vez y los latentes (~400 MB) quedan **residentes en la memoria de la GPU** | No repetir cómputo caro e invariante; la GPU se dedica a lo que cambia en cada paso |
+| Lectura de PNG desde disco en cada paso | Desaparece: el bucle no toca disco ni CPU | E/S fuera del bucle (no era el cuello principal: medido en run02) |
 | `cudnn.deterministic=True` | `deterministic: false` → cuDNN elige el algoritmo de convolución más rápido | Autotuning de *kernels* para la arquitectura concreta |
 | `loss.item()` en cada micro-paso | La pérdida se acumula en la GPU y se lee cada 50 pasos | Cada `.item()` es una **sincronización** CPU-GPU que rompe el solapamiento |
 | Avisos OOM al decodificar | Decodificación por trozos de 8 | La memoria de la GPU es limitada ("low memory") |

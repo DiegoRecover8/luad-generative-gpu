@@ -1,11 +1,11 @@
 """Precalcula los latentes del VAE para todos los parches de entrenamiento (se hace UNA vez).
 
 Por qué (sección de profiling del informe):
-  En la prueba de humo cada paso tardaba ~2,5 s y la GPU estaba casi todo el tiempo esperando:
-    * el VAE volvía a codificar 64 imágenes 256×256 en cada paso (siempre las mismas), y
-    * las 2 CPU de Colab tenían que leer y decodificar los PNG.
-  Codificando una sola vez, el entrenamiento solo mueve latentes 32×32×4 que caben enteros en la
-  memoria de la GPU (~400 MB para 24k parches): desaparece el cuello de botella de E/S y de CPU.
+  En la prueba de humo cada paso tardaba ~2,5 s: el VAE volvía a codificar 64 imágenes 256×256 en cada
+  paso (siempre las mismas). El encoder del VAE va a ~30 img/s en una T4 (medido: con 8 orientaciones y
+  una sola lectura de cada PNG la velocidad no cambia, así que el límite es la GPU y no la CPU), es decir,
+  ~2,1 s de cada paso. Codificando una sola vez, el entrenamiento solo mueve latentes 32×32×4 que caben
+  enteros en la memoria de la GPU y además desaparece la lectura de disco del bucle.
 
 Se guarda la media y la desviación del VAE (no una muestra), así en cada paso se puede volver a
 muestrear z = μ + σ·ε, igual que si se codificara de nuevo.
