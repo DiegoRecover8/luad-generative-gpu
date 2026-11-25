@@ -49,9 +49,17 @@ bash scripts/profile_steps.sh
 | Entregable | Ubicación |
 |---|---|
 | Código reproducible (semilla 42) | este repositorio |
-| Pesos del generador | _enlace pendiente_ |
-| Galería de 1.000 parches | _enlace pendiente_ |
+| Pesos del generador (run02, 60k pasos) | [Drive: `Entrega/generador_run02/`](https://drive.google.com/drive/folders/1O1JK944SJ7foT6Me0Fm31i8MKUJF1xnr) |
+| Galería de 1.000 parches (200 × 5, 50 pasos) | [Drive: `gallery_run02_50steps.zip`](https://drive.google.com/file/d/1lbfOkL_n0tbw4Id3_eNgBiFqlh57f4bJ/view) |
+| Carpeta completa de entrega | [Drive: `Entrega/`](https://drive.google.com/drive/folders/1N6tVltHftmxD39ZhV9fSANM4Lqwsdi_D) |
 | Informe técnico (4-6 págs.) | `report/` |
+
+**Generar con el modelo publicado:** descarga `generador_run02/` (los tres archivos: `config.json`,
+`diffusion_pytorch_model.safetensors` y `latent_norm.json`, imprescindible para deshacer la normalización) y ejecuta:
+
+```bash
+python scripts/sample.py --config configs/run02.yaml --checkpoint ruta/a/generador_run02 --steps 50
+```
 
 ## Resultados
 
