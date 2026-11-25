@@ -55,9 +55,13 @@ bash scripts/profile_steps.sh
 
 ## Resultados
 
-Modelo final (60k pasos, 20 pasos de ODE, guidance 2) en una T4. Detalle completo en [`docs/RESULTADOS.md`](docs/RESULTADOS.md).
+Modelos de 60k pasos, guidance 2, en una T4. Detalle completo en [`docs/RESULTADOS.md`](docs/RESULTADOS.md).
 
-| | FID ↓ | KID×1000 ↓ | Precision ↑ | Recall ↑ | DCR | img/s muestreo | img/s entrenamiento |
+| | Pasos ODE | FID ↓ | KID×1000 ↓ | Precision ↑ | Recall ↑ | DCR | img/s muestreo |
 |---|---|---|---|---|---|---|---|
-| Modelo (60k) | 216,2 | 245,5 | 0,080 | 0,196 | 1,33 | 6,0 | 143 |
-| Techo del VAE | 32,2 | 13,7 | 0,844 | 0,720 | 1,04 | — | — |
+| run01 (aumento en el latente) | 20 | 216,2 | 245,5 | 0,080 | 0,196 | 1,33 | 6,0 |
+| **run02 (aumento en la imagen + normalización)** | 20 | 52,4 | 48,6 | 0,611 | 0,514 | 1,03 | 5,6 |
+| **run02** | **50** | **46,0** | **39,2** | **0,631** | **0,554** | **1,02** | 3,2 |
+| Techo del VAE | — | 33,2 | 15,5 | 0,742 | 0,732 | 1,05 | — |
+
+Entrenamiento: 0,455 s/paso, 141 img/s, 8,2 GB de VRAM (run02).
