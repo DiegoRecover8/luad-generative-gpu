@@ -1,0 +1,57 @@
+seed: 42
+data:
+  processed_dir: data/processed
+  classes:
+  - lepidic
+  - acinar
+  - papillary
+  - micropapillary
+  - solid
+  image_size: 256
+  holdout_fraction: 0.1
+  class_balance: sqrt
+  num_workers: 2
+  latent_cache: data/latents_train_8x.pt
+  orientations: 8
+model:
+  vae: stabilityai/sd-vae-ft-ema
+  latent_scale: 0.18215
+  objective: flow_matching
+  unet_channels:
+  - 128
+  - 256
+  - 384
+  - 512
+  layers_per_block: 2
+  class_dropout: 0.1
+  t_sampling: logit_normal
+  latent_norm: channel
+train:
+  output_dir: /kaggle/working/run02
+  batch_size: 64
+  grad_accum_steps: 1
+  lr: 0.0001
+  lr_decay_start: 30000
+  lr_min: 1.0e-05
+  max_steps: 60000
+  deterministic: false
+  log_every: 50
+  mixed_precision: fp16
+  ema_decay: 0.9999
+  save_every: 5000
+  sample_every: 2500
+sample:
+  checkpoint: checkpoints/run02/final
+  n_per_class: 200
+  num_steps: 20
+  guidance_scale: 2.0
+  batch_size: 50
+  output_dir: outputs/gallery
+eval:
+  real_dir: data/processed/holdout
+  train_dir: data/processed/train
+  fake_dir: outputs/gallery
+  reference: all
+  nearest_k: 5
+  cache_dir: results/feature_cache
+  results_csv: results/metrics.csv

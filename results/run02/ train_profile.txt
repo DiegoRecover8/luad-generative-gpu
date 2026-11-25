@@ -1,0 +1,1 @@
+gpu=Tesla T4 pasos=60000 tiempo=454.9 min  s/paso=0.455  img/s=141  VRAM_pico=8.21 GB

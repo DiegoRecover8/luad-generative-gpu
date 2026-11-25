@@ -1,0 +1,8 @@
+{
+  "steps": 10,
+  "guidance": 2,
+  "images": 1000,
+  "throughput_img_s": 7.491340671788384,
+  "vram_peak_gb": 2.805965824,
+  "gpu": "Tesla T4"
+}
