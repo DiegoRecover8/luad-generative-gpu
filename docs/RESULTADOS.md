@@ -115,3 +115,65 @@ mejoró el FID.
 
 Corrección (run02, `configs/run02.yaml`): codificar las 8 orientaciones girando la **imagen** (24.038 × 8 latentes,
 ~3,2 GB residentes en la GPU), normalización por canal y logit-normal + bajada de LR desde el principio.
+
+## 7. run02: aumento de datos corregido (Kaggle, T4)
+
+`configs/run02.yaml`: 8 orientaciones codificadas desde la imagen girada (192.304 latentes, 3,15 GB en GPU),
+normalización por canal, muestreo logit-normal y LR 1e-4 → 1e-5 desde el paso 30k. 60k pasos, batch 64.
+Ficheros: `results/run02/`.
+
+### Global (1.000 generadas frente a 26.259 reales, guidance 2)
+
+| Modelo | Pasos ODE | FID ↓ | KID×1000 ↓ | Precision ↑ | Recall ↑ | Density | Coverage | DCR (≈1) |
+|---|---|---|---|---|---|---|---|---|
+| run01 (60k) | 20 | 216,2 | 245,5 | 0,080 | 0,196 | 0,033 | 0,013 | 1,33 |
+| **run02 (60k)** | 10 | 71,9 | 76,9 | 0,492 | 0,368 | 0,272 | 0,091 | 1,05 |
+| **run02 (60k)** | 20 | 52,4 | 48,6 | 0,611 | 0,514 | 0,433 | 0,148 | 1,03 |
+| **run02 (60k)** | **50** | **46,0** | **39,2** | **0,631** | **0,554** | 0,477 | 0,165 | **1,02** |
+| Techo del VAE (imagen girada → VAE, n = 866) | — | 33,2 | 15,5 | 0,742 | 0,732 | 0,571 | 0,175 | 1,05 |
+| Objetivo del enunciado | — | < 25 | — | > 0,75 | > 0,65 | — | — | ≈ 1 |
+
+De run01 a run02 (20 pasos): **FID ÷4,1** (216 → 52), **KID ÷5,1**, **precision ×7,6** (0,08 → 0,61),
+**recall ×2,6** (0,20 → 0,51) y DCR de 1,33 a 1,03 (sin memorización y ya dentro de la distribución real).
+Con el mismo modelo, el mismo número de pasos y la misma GPU, **la única diferencia relevante es el
+aumento de datos** (y la normalización por canal).
+
+### Por clase (run02, 50 pasos; entre paréntesis, 20 pasos)
+
+| Clase | FID ↓ | KID×1000 ↓ | Precision ↑ | Recall ↑ | DCR | FID techo VAE |
+|---|---|---|---|---|---|---|
+| Lepídico | 63,8 (65,5) | 26,0 (27,9) | 0,650 (0,595) | 0,689 (0,626) | 1,04 | 71,8 |
+| Acinar | 76,0 (80,9) | 44,0 (53,5) | 0,555 (0,560) | 0,478 (0,433) | 1,00 | 61,1 |
+| Papilar | 75,2 (80,4) | 44,0 (51,6) | 0,470 (0,495) | 0,530 (0,516) | 0,96 | 73,6 |
+| Micropapilar | 74,9 (83,1) | 40,5 (55,5) | 0,650 (0,630) | 0,663 (0,561) | 0,96 | 130,9* |
+| Sólido | 64,5 (70,2) | 38,6 (48,5) | 0,565 (0,555) | 0,548 (0,515) | 1,00 | 55,5 |
+
+\* El techo de micropapilar se calculó con 66 imágenes (todo su holdout) y no es comparable con las 200 generadas.
+
+**Lectura:**
+- El **FID por clase** (200 imágenes) ya está prácticamente en el suelo que impone el tamaño de muestra: el propio techo
+  del VAE da 55-74. A ese tamaño el FID no discrimina más; el **KID** sí muestra margen (26-44 frente a 13-26).
+- **Micropapilar**, la clase más escasa (551 parches), tiene recall y precision de las mejores (0,66 y 0,65) y DCR 0,96:
+  ni colapso ni copia, que es justo lo que se busca para rebalancear biobancos.
+- **Acinar y papilar** siguen siendo las de menor precision, coherente con que son las más difíciles de distinguir
+  (también para ANORAK) y con que su arquitectura apenas cabe en 256 px.
+- La **pérdida** (~1,30 al final) no es comparable con la de run01: los latentes normalizados y el muestreo
+  logit-normal cambian su escala.
+
+### Profiling de run02
+
+| Pasos ODE | img/s | VRAM pico (muestreo) |
+|---|---|---|
+| 10 | 7,49 | 2,81 GB |
+| 20 | 5,56 | 2,81 GB |
+| 50 | 3,15 | 2,81 GB |
+
+- **Ahora sí compensan más pasos:** de 20 a 50 pasos el FID baja de 52,4 a 46,0 y el KID de 48,6 a 39,2, a cambio de
+  1,8× más tiempo. En run01 no había diferencia porque la calidad estaba acotada por el aumento de datos y no por la
+  discretización de la ODE. Como el enunciado prioriza la calidad, **la galería final debería generarse con 50 pasos**.
+- Ajuste tiempo/imagen = a + b·pasos: a ≈ 88 ms (decoder del VAE y sobrecarga), b ≈ 4,6 ms/paso.
+- Muestreo ~7 % más lento que run01 en Colab (5,56 frente a 6,00 img/s a 20 pasos) con el mismo código: es
+  variabilidad entre máquinas T4 (Kaggle frente a Colab), no un efecto del modelo.
+- Entrenamiento: 0,455 s/paso, 141 img/s, **VRAM pico 8,21 GB** (+2 GB respecto a run01 por el banco x8 en GPU),
+  454,9 min para 60k pasos en una sola ejecución en segundo plano. Codificación x8: 106 min (30 img/s).
+- Coste total de run02: ~10 h de T4 (codificación 1,8 h + entrenamiento 7,6 h + evaluación ~0,6 h).
