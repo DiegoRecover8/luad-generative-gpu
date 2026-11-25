@@ -136,11 +136,11 @@ Objetivo del enunciado & & & $<25$ & & $>0{,}75$ & $>0{,}65$ & & & $\approx1$\\\
 \end{table*}
 
 \begin{figure*}[t]\centering
-\figura{0.62\textwidth}{samples_run02_060000.png}
-\caption{Muestras de run02 en el paso 60k (20 pasos de ODE, guidance 2). Filas: lepídico, acinar, papilar, micropapilar y sólido.}\label{fig:samples}
+\figura{0.8\textwidth}{real_vs_sintetico.png}
+\caption{Parches reales del holdout (izquierda) frente a sintéticos de run02 en el paso 60k (derecha; 20 pasos de ODE, guidance 2). Filas: lepídico, acinar, papilar, micropapilar y sólido.}\label{fig:samples}
 \end{figure*}
 
-La Tabla~\ref{tab:global} resume la calidad global. Con el mismo modelo, número de pasos y GPU, run02 reduce el FID de 216 a 46 ($\div4{,}7$) y multiplica la precision por 7,9 y el recall por 2,8. El DCR baja de 1,33 a 1,02. En run01, doblar el entrenamiento (30k$\rightarrow$60k) solo mejoró el FID un 4\,\%. La Figura~\ref{fig:samples} muestra núcleos con nucléolo y cromatina, hematíes y estroma, y la arquitectura de cada patrón: epitelio tapizando espacios aéreos (lepídico), ejes fibrovasculares (papilar), grupos flotantes sin eje (micropapilar) y láminas compactas (sólido).
+La Tabla~\ref{tab:global} resume la calidad global. Con el mismo modelo, número de pasos y GPU, run02 reduce el FID de 216 a 46 ($\div4{,}7$) y multiplica la precision por 7,9 y el recall por 2,8. El DCR baja de 1,33 a 1,02. En run01, doblar el entrenamiento (30k$\rightarrow$60k) solo mejoró el FID un 4\,\%. La Figura~\ref{fig:samples} compara reales y sintéticos. Los sintéticos muestran núcleos con nucléolo y cromatina, hematíes y estroma, y la arquitectura de cada patrón: epitelio tapizando espacios aéreos (lepídico), ejes fibrovasculares (papilar), grupos flotantes sin eje (micropapilar) y láminas compactas (sólido). Como diferencia visible, los sintéticos tienen una tinción algo más pálida y homogénea que los reales.
 
 \begin{table}[t]\centering\small
 \caption{run02 por clase (50 pasos; 200 generadas por clase). La última columna es el FID del techo del VAE con el mismo tamaño de muestra.}\label{tab:clase}
@@ -173,7 +173,12 @@ Pasos & img/s & FID & KID$\times10^3$ & VRAM\\\midrule
 \section{Diagnóstico: el aumento de datos en el espacio latente}\label{sec:diag}
 Tras run01 se descartaron dos hipótesis. El VAE reconstruye parches reales casi sin pérdida (FID 33), y pasar de 20 a 50 pasos de ODE no cambiaba las muestras. Ninguna de las dos explicaba la textura ``pictórica'' de las muestras de run01. La hipótesis restante era el aumento de datos: 7 de cada 8 latentes de entrenamiento estaban girados o volteados, y los filtros del VAE no son simétricos, así que nada garantiza que $D(T(E(x)))\approx T(x)$.
 
-Para comprobarlo, a cada parche real del holdout se le aplica la misma transformación $T$ de dos formas. La Tabla~\ref{tab:aug} muestra el resultado: \textbf{parches reales con el latente girado obtienen peor FID (237) que el propio modelo run01 (216)}, y hasta un DCR similar. El generador había aprendido bien una distribución de entrenamiento que ya estaba degradada. Esto explica también por qué doblar los pasos apenas mejoró. La Figura~\ref{fig:sweep} compara ambos modelos con el mismo ruido inicial.
+Para comprobarlo, a cada parche real del holdout se le aplica la misma transformación $T$ de dos formas. La Tabla~\ref{tab:aug} muestra el resultado: \textbf{parches reales con el latente girado obtienen peor FID (237) que el propio modelo run01 (216)}, y hasta un DCR similar. El generador había aprendido bien una distribución de entrenamiento que ya estaba degradada. Esto explica también por qué doblar los pasos apenas mejoró. La Figura~\ref{fig:aug} lo muestra visualmente, y la Figura~\ref{fig:sweep} compara ambos modelos con el mismo ruido inicial.
+
+\begin{figure}[t]\centering
+\IfFileExists{figures/vae_recon_aug.png}{\includegraphics[height=0.62\textheight]{vae_recon_aug.png}}{\fbox{Falta vae\_recon\_aug.png}}
+\caption{Por clase, tres filas: parche real transformado $T(x)$; $D(E(T(x)))$ (girar la imagen); $D(T(E(x)))$ (girar el latente, como en run01). Solo la tercera fila muestra las vetas y la textura ``pictórica''.}\label{fig:aug}
+\end{figure}
 
 \begin{table}[t]\centering\small
 \caption{Reconstrucciones de parches reales del holdout con la misma transformación por parche (GLOBAL, $n=866$).}\label{tab:aug}

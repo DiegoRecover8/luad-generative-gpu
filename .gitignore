@@ -47,3 +47,5 @@ report/*.blg
 results/**/feature_cache/
 *.npy
 report/main.pdf
+report/practica.pdf
+report/*.toc
