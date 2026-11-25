@@ -1,70 +1,217 @@
-\documentclass[10pt,twocolumn]{article}
+\documentclass[10pt,twocolumn,a4paper]{article}
 \usepackage[utf8]{inputenc}
-\usepackage[spanish]{babel}
-\usepackage[margin=2cm]{geometry}
-\usepackage{graphicx,booktabs,amsmath,hyperref}
+\usepackage[T1]{fontenc}
+\usepackage[spanish,es-noshorthands,es-tabla]{babel}
+\usepackage[margin=1.8cm]{geometry}
+\usepackage{lmodern,microtype}
+\usepackage{graphicx,booktabs,amsmath,amssymb,multirow,xcolor}
+\usepackage[font=small,labelfont=bf]{caption}
+\usepackage[hidelinks]{hyperref}
+\graphicspath{{figures/}}
+\setlength{\tabcolsep}{4pt}
 
-\title{Generación condicionada de patrones histológicos de adenocarcinoma pulmonar mediante \textit{Latent Flow Matching} acelerado en GPU}
-\author{Diego Recover \\ \small Arquitecturas para el Procesamiento Masivo de Datos -- UPM-ETSISI}
-\date{}
+% Incluye una figura si existe; si no, deja un recuadro con el nombre del archivo que falta.
+\newcommand{\figura}[2]{\IfFileExists{figures/#2}{\includegraphics[width=#1]{#2}}%
+  {\fbox{\parbox{#1}{\centering\small\vspace{1.5em}Falta \texttt{figures/\detokenize{#2}}\vspace{1.5em}}}}}
+
+\title{\vspace{-1.2em}\textbf{Generación condicionada de patrones histológicos de adenocarcinoma pulmonar con \textit{Latent Flow Matching} acelerado en GPU}}
+\author{Diego Recover Parra\\
+\small Arquitecturas para el Procesamiento Masivo de Datos --- Tema 5: Aceleradores\\
+\small Grado en Ciencia de Datos e IA, ETSISI -- Universidad Politécnica de Madrid}
+\date{\vspace{-2em}}
 
 \begin{document}
 \maketitle
 
 \begin{abstract}
-% Problema, método, resultado principal (FID global, precision/recall, img/s en GPU).
+\noindent Los patrones de crecimiento más agresivos del adenocarcinoma pulmonar (LUAD), como el micropapilar, son escasos en los biobancos, lo que dificulta entrenar clasificadores para la gradación IASLC.
+Entrenamos en una única GPU NVIDIA T4 un generador \textit{Latent Flow Matching} condicionado por clase que sintetiza parches H\&E de $256\times256$ de los cinco patrones a partir del conjunto ANORAK.
+Un primer modelo (run01) obtuvo un FID global de 216 frente a un techo de 33 del propio autocodificador.
+Un experimento controlado demostró que la causa era el aumento de datos: girar el \emph{latente} no equivale a girar la \emph{imagen} (FID de reconstrucciones reales 33 $\rightarrow$ 237).
+Corregido el aumento y normalizados los latentes por canal (run02), con el mismo modelo y presupuesto, el FID global baja a 46, la \textit{precision} pasa de 0,08 a 0,63, el \textit{recall} de 0,20 a 0,55 y el DCR queda en 1,02 (sin memorización).
+En el plano hardware, sacar el VAE del bucle y mantener los latentes residentes en la GPU aceleró el entrenamiento $5{,}4\times$ con la mitad de memoria; en inferencia, el decodificador del VAE supone casi la mitad del tiempo de muestreo.
 \end{abstract}
 
+%-----------------------------------------------------------------------------
 \section{Introducción}
-% LUAD, 5 patrones, gradación IASLC / simplificada (Bossé et al., 2023), escasez de micropapilar.
+El adenocarcinoma constituye más del 40\,\% de los carcinomas de pulmón. Su pronóstico depende de cinco patrones arquitecturales de crecimiento: lepídico, acinar, papilar, micropapilar y sólido. La gradación de la IASLC/OMS (2020) asigna grado~3 a cualquier tumor con $\geq$\,20\,\% de patrones de alto grado. Bossé et~al.~\cite{bosse} mostraron que una versión simplificada, que considera de alto grado solo el sólido y el micropapilar, discrimina el pronóstico \emph{mejor} que la oficial (log-rank $p=5{,}0\cdot10^{-35}$ en 1.393 pacientes). Por tanto, distinguir estos cinco patrones basta para gradar.
 
+El problema práctico es el desequilibrio: los patrones letales, sobre todo el micropapilar, suponen menos del 5\,\% de los biobancos. Un generador que sintetice parches realistas \emph{y variados} de cada patrón permitiría rebalancear los conjuntos de entrenamiento. El objetivo de este trabajo es entrenarlo en GPU, medir su calidad estadística y analizar su rendimiento hardware.
+
+\textbf{Contribuciones:} (i) una cadena de entrenamiento eficiente en una GPU de 16\,GB; (ii) el diagnóstico experimental de un fallo sutil, el aumento de datos en el espacio latente, que limitaba la calidad, y su corrección; (iii) una evaluación honesta que separa la calidad del modelo del límite impuesto por el VAE y por el tamaño de muestra de las métricas.
+
+%-----------------------------------------------------------------------------
 \section{Fundamento hardware}
-% Por qué GPU: SIMD, warps de 32 hilos, SM, ancho de banda, Tensor Cores; comparación CPU/GPU/TPU.
+Una CPU ejecuta pocos hilos complejos optimizados para baja latencia. Una GPU NVIDIA es un sistema MIMD formado por decenas de \emph{Streaming Multiprocessors} (SM), cada uno un procesador SIMD multihilo que ejecuta \emph{warps} de 32 hilos con la misma instrucción sobre datos distintos. La T4 (arquitectura Turing) tiene 40 SM, 16\,GB de memoria GDDR6 orientada a ancho de banda y \emph{Tensor Cores} que multiplican matrices en precisión mixta FP16.
 
+El entrenamiento de redes generativas es casi exclusivamente convolución y producto de matrices: paralelismo de datos masivo, justo el caso ideal de la GPU. Las TPU llevan la idea más lejos con unidades MXU dedicadas a multiplicar matrices. Aquí se usa GPU por disponibilidad (Colab y Kaggle) y por el ecosistema PyTorch/CUDA.
+
+De este modelo hardware se derivan cuatro reglas que guían el diseño (\S\ref{sec:gpu}): (1) no repetir en cada paso cómputo caro e invariante; (2) mantener los datos en la memoria de la GPU para evitar transferencias CPU$\leftrightarrow$GPU; (3) evitar sincronizaciones que dejen a la GPU esperando a la CPU; (4) usar FP16 para aprovechar los Tensor Cores y reducir la memoria.
+
+%-----------------------------------------------------------------------------
+\section{Datos}
+\textbf{ANORAK.} Son 731 regiones H\&E (de hasta $2000\times2000$\,px) de la cohorte TRACERx, con máscaras anotadas píxel a píxel por patólogos: 0 = no anotado, 1 = cribiforme, 2 = micropapilar, 3 = sólido, 4 = papilar, 5 = acinar, 6 = lepídico. La correspondencia se tomó del código oficial~\cite{anorak} y se verificó visualmente superponiendo las máscaras sobre las regiones. El cribiforme se descarta porque no es uno de los cinco patrones del enunciado.
+
+\textbf{Recorte de parches.} Las anotaciones son dispersas y se ciñen al epitelio: el espacio aéreo que rodea a un grupo micropapilar, o a las paredes alveolares lepídicas, queda como 0. Exigir que el 90\,\% del parche sea de un patrón eliminaba casi todo el lepídico y el contexto que define al micropapilar. Se acepta un parche de $256\times256$ (paso 128) si al menos el 30\,\% está anotado y al menos el 90\,\% de lo anotado pertenece a un único patrón.
+
+\textbf{Partición.} Train y \textit{holdout} se separan \emph{por región} (10\,\% de las regiones, semilla 42): los parches vecinos se solapan y repartirlos entre ambos lados inflaría las métricas. La Tabla~\ref{tab:datos} muestra el desequilibrio: hay 16 veces menos micropapilar que sólido. Para compensarlo sin forzar la memorización de la clase rara, cada clase se muestrea con probabilidad $\propto\sqrt{n_c}$: el micropapilar pasa del 2\,\% al 7\,\% de los ejemplos.
+
+\begin{table}[t]\centering\small
+\caption{Parches obtenidos y regiones de origen.}\label{tab:datos}
+\begin{tabular}{lrrr}\toprule
+Patrón & Train & Holdout & Regiones\\\midrule
+Lepídico & 4.831 & 406 & 88\\
+Acinar & 5.578 & 662 & 202\\
+Papilar & 4.256 & 345 & 137\\
+\textbf{Micropapilar} & \textbf{551} & \textbf{66} & 87\\
+Sólido & 8.822 & 742 & 113\\\midrule
+Total & 24.038 & 2.221 & 731\\\bottomrule
+\end{tabular}
+\end{table}
+
+%-----------------------------------------------------------------------------
 \section{Método}
-\subsection{Datos}
-\subsection{Modelo}
-% VAE latente (256x256x3 -> 32x32x4), UNet condicionado por clase, Rectified Flow, CFG.
-\subsection{Optimizaciones de GPU}
-% AMP fp16/bf16, gradient accumulation, EMA.
+\textbf{Espacio latente.} Un VAE preentrenado y congelado (\texttt{sd-vae-ft-ema}~\cite{ldm}) comprime cada parche de $256\times256\times3$ a un latente $z\in\mathbb{R}^{4\times32\times32}$, 48 veces menos datos. En H\&E, los latentes escalados por el factor estándar (0,18215) tienen desviación global 0,82, pero los canales 3 y 4 están desplazados (medias $-0{,}43$ y $-0{,}85$; desviaciones 0,60 y 0,53). En run02 cada canal se normaliza a media 0 y desviación 1, la escala del ruido de partida.
 
+\textbf{Rectified Flow.} Siguiendo~\cite{rf}, se interpola en línea recta entre el dato $z_0$ y el ruido $\varepsilon\sim\mathcal N(0,I)$: $z_t=(1-t)\,z_0+t\,\varepsilon$, y una red $v_\theta$ aprende la velocidad constante de esa recta:
+\begin{equation}
+\mathcal L=\mathbb E_{t,z_0,\varepsilon}\big\|v_\theta(z_t,t,y)-(\varepsilon-z_0)\big\|^2 .
+\end{equation}
+El instante $t$ se muestrea como $\sigma(\mathcal N(0,1))$ (logit-normal, como en SD3~\cite{sd3}), que concentra el entrenamiento en los niveles de ruido intermedios. Para generar se integra la ODE con Euler de $t=1$ a $t=0$ en $N$ pasos y se decodifica con el VAE.
+
+\textbf{Condicionamiento.} $v_\theta$ es un UNet de 89,5\,M de parámetros (canales 128-256-384-512, atención en los tres niveles inferiores) con un \textit{embedding} de clase. En el 10\,\% de los ejemplos la clase se sustituye por una clase nula, lo que permite \textit{classifier-free guidance}: $v=v_\varnothing+w\,(v_y-v_\varnothing)$, con $w=2$.
+
+\textbf{Aumento de datos.} El tejido no tiene orientación, así que se usan las 8 simetrías del cuadrado (giros de 90° y volteos). En run01 se aplicaban \emph{al latente}, suponiendo que equivale a aplicarlas a la imagen. En run02 se codifican las 8 orientaciones \emph{de la imagen} (192.304 latentes); la \S\ref{sec:diag} justifica el cambio.
+
+\textbf{Entrenamiento.} AdamW (LR $10^{-4}$, con bajada lineal a $10^{-5}$ desde el paso 30k), batch 64, 60k pasos, EMA de los pesos con \textit{warm-up} ($\min(0{,}9999,\,\tfrac{1+k}{10+k})$) y semilla 42. El código está en el repositorio del proyecto.
+
+\subsection{Optimizaciones de GPU}\label{sec:gpu}
+La primera versión tardaba 2,47\,s por paso. Con el encoder del VAE a $\sim$30\,img/s, codificar 64 imágenes en cada paso suponía $\sim$2,1\,s: la GPU dedicaba casi todo el tiempo a repetir la misma codificación. Los cambios (Tabla~\ref{tab:train}) siguen las reglas de la \S2:
+\begin{itemize}\setlength\itemsep{0pt}
+\item \textbf{Latentes precalculados y residentes en GPU} (regla 1 y 2): el VAE codifica cada parche una sola vez; los latentes (394\,MB en run01 y 3,15\,GB con 8 orientaciones en run02) se cargan enteros en la memoria de la GPU y cada lote se forma con índices aleatorios sobre ella. El bucle no toca disco ni CPU.
+\item \textbf{Precisión mixta FP16} con \texttt{autocast} y \textit{GradScaler} (regla 4).
+\item \textbf{cuDNN \textit{benchmark}}: autoajuste del algoritmo de convolución para la T4, a costa de no ser determinista bit a bit (la semilla sigue fija).
+\item \textbf{Sin sincronizaciones}: la pérdida se acumula en la GPU y solo se lee cada 50 pasos (regla 3).
+\item \textbf{Robustez}: estado completo guardado periódicamente, \texttt{--resume} y límite de tiempo, para sesiones que se cortan (Colab) o duran 12\,h como máximo (Kaggle).
+\end{itemize}
+
+\begin{table}[t]\centering\small
+\caption{Entrenamiento en una T4 (batch efectivo 64).}\label{tab:train}
+\begin{tabular}{lccc}\toprule
+Versión & s/paso & img/s & VRAM\\\midrule
+VAE en el bucle (inicial) & 2,47 & 26 & 12,8\,GB\\
+Latentes en GPU (32$\times$2 acum.) & 0,48 & 130 & 5,0\,GB\\
+Latentes en GPU (64$\times$1) & 0,45 & 142 & 6,2\,GB\\
+run02, banco $\times$8 en GPU & 0,455 & 141 & 8,2\,GB\\\bottomrule
+\end{tabular}
+\end{table}
+
+%-----------------------------------------------------------------------------
+\section{Protocolo de evaluación}
+Para cada clase se generan 200 parches (1.000 en total). Todas las métricas usan los mismos \textit{embeddings} InceptionV3 de \texttt{clean-fid}:
+\begin{itemize}\setlength\itemsep{0pt}
+\item \textbf{FID}: $\|\mu_r-\mu_g\|^2+\mathrm{Tr}(\Sigma_r+\Sigma_g-2(\Sigma_r\Sigma_g)^{1/2})$. Como el FID está muy sesgado con pocas muestras, se añade el \textbf{KID}, que es insesgado.
+\item \textbf{Precision/recall de variedad}~\cite{prdc} ($k=5$): fracción de muestras generadas dentro de la variedad real (calidad) y fracción de la variedad real cubierta (diversidad).
+\item \textbf{DCR relativo}: mediana de la distancia de cada parche sintético a su vecino más cercano en train, dividida por la misma mediana para el holdout real. Vale $\approx1$ si el modelo no copia y $\approx0$ si memoriza.
+\end{itemize}
+La referencia de FID/KID/precision/recall son \emph{todos} los parches reales de la clase (train + holdout): el holdout micropapilar tiene solo 66. El DCR usa el holdout frente al train.
+
+\textbf{Techo del VAE.} Se codifican y decodifican parches reales del holdout y se evalúan como si fueran generados. Es la mejor calidad alcanzable en este espacio latente, y sirve de referencia para interpretar las cifras del modelo.
+
+%-----------------------------------------------------------------------------
 \section{Resultados}
-\begin{table}[h]\centering\small
-\begin{tabular}{lcccc}
-\toprule
-Patrón & FID$\downarrow$ & Prec.$\uparrow$ & Rec.$\uparrow$ & DCR$\approx$1 \\
-\midrule
-Lepídico & & & & \\
-Acinar & & & & \\
-Papilar & & & & \\
-Micropapilar & & & & \\
-Sólido & & & & \\
-\midrule
-Global & & & & \\
-\bottomrule
+\begin{table*}[t]\centering\small
+\caption{Calidad global (1.000 generadas frente a 26.259 reales; guidance 2). Techo del VAE: 866 reales reconstruidos.}\label{tab:global}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llcccccccc}\toprule
+Modelo & Aumento de datos & Pasos ODE & FID$\downarrow$ & KID$\times10^3\downarrow$ & Precision$\uparrow$ & Recall$\uparrow$ & Density & Coverage & DCR ($\approx$1)\\\midrule
+run01 (30k) & giro del latente & 20 & 226,0 & 258,5 & 0,068 & 0,052 & --- & --- & 1,33\\
+run01 (60k) & giro del latente & 20 & 216,2 & 245,5 & 0,080 & 0,196 & 0,033 & 0,013 & 1,33\\
+run02 (60k) & giro de la imagen & 10 & 71,9 & 76,9 & 0,492 & 0,368 & 0,272 & 0,091 & 1,05\\
+run02 (60k) & giro de la imagen & 20 & 52,4 & 48,6 & 0,611 & 0,514 & 0,433 & 0,148 & 1,03\\
+\textbf{run02 (60k)} & \textbf{giro de la imagen} & \textbf{50} & \textbf{46,0} & \textbf{39,2} & \textbf{0,631} & \textbf{0,554} & 0,477 & 0,165 & \textbf{1,02}\\\midrule
+Techo del VAE & --- & --- & 33,2 & 15,5 & 0,742 & 0,732 & 0,571 & 0,175 & 1,05\\
+Objetivo del enunciado & & & $<25$ & & $>0{,}75$ & $>0{,}65$ & & & $\approx1$\\\bottomrule
+\end{tabular}}
+\end{table*}
+
+\begin{figure*}[t]\centering
+\figura{0.62\textwidth}{samples_run02_060000.png}
+\caption{Muestras de run02 en el paso 60k (20 pasos de ODE, guidance 2). Filas: lepídico, acinar, papilar, micropapilar y sólido.}\label{fig:samples}
+\end{figure*}
+
+La Tabla~\ref{tab:global} resume la calidad global. Con el mismo modelo, número de pasos y GPU, run02 reduce el FID de 216 a 46 ($\div4{,}7$) y multiplica la precision por 7,9 y el recall por 2,8. El DCR baja de 1,33 a 1,02. En run01, doblar el entrenamiento (30k$\rightarrow$60k) solo mejoró el FID un 4\,\%. La Figura~\ref{fig:samples} muestra núcleos con nucléolo y cromatina, hematíes y estroma, y la arquitectura de cada patrón: epitelio tapizando espacios aéreos (lepídico), ejes fibrovasculares (papilar), grupos flotantes sin eje (micropapilar) y láminas compactas (sólido).
+
+\begin{table}[t]\centering\small
+\caption{run02 por clase (50 pasos; 200 generadas por clase). La última columna es el FID del techo del VAE con el mismo tamaño de muestra.}\label{tab:clase}
+\begin{tabular}{lcccccc}\toprule
+Patrón & FID & KID & Prec. & Rec. & DCR & Techo\\\midrule
+Lepídico & 63,8 & 26,0 & 0,65 & 0,69 & 1,04 & 71,8\\
+Acinar & 76,0 & 44,0 & 0,56 & 0,48 & 1,00 & 61,1\\
+Papilar & 75,2 & 44,0 & 0,47 & 0,53 & 0,96 & 73,6\\
+Micropapilar & 74,9 & 40,5 & 0,65 & 0,66 & 0,96 & 130,9$^*$\\
+Sólido & 64,5 & 38,6 & 0,57 & 0,55 & 1,00 & 55,5\\\bottomrule
+\multicolumn{7}{l}{\footnotesize $^*$ Calculado con 66 imágenes: no comparable.}
 \end{tabular}
-\caption{Tabla multiaxial de calidad.}
 \end{table}
 
-\begin{table}[h]\centering\small
-\begin{tabular}{lccc}
-\toprule
-Pasos & img/s & VRAM (GB) & FID global \\
-\midrule
-10 & & & \\ 20 & & & \\ 50 & & & \\
-\bottomrule
+\textbf{Por clase} (Tabla~\ref{tab:clase}), el micropapilar, la clase más escasa, tiene de las mejores precision y recall (0,65 y 0,66) y un DCR de 0,96: ni colapsa ni copia. Acinar y papilar tienen la menor precision. Son los patrones que más dependen de estructuras grandes (glándulas y papilas), que apenas caben en 256\,px, y también los más difíciles de distinguir para el propio ANORAK~\cite{anorak}.
+
+\textbf{Profiling del muestreo} (Tabla~\ref{tab:sampling}). Pasar de 20 a 50 pasos mejora el FID (52$\rightarrow$46) a cambio de ir 1,8$\times$ más lento. Ajustando $T_\text{img}=a+b\,N$ se obtiene $a\approx88$\,ms fijos (decodificador del VAE) y $b\approx4{,}6$\,ms por paso: \textbf{a 20 pasos, el decodificador es casi la mitad del tiempo}. Agrupar las dos pasadas de la \textit{guidance} en un único lote de $2B$ no aumentó el \textit{throughput} (6,05$\rightarrow$6,00\,img/s), porque con $B=50$ la T4 ya está saturada. Como el enunciado prioriza la calidad, la galería entregada usa 50 pasos.
+
+\begin{table}[t]\centering\small
+\caption{Calidad frente a velocidad de muestreo (run02, T4, lote 50, FP16). Cada paso son 2 evaluaciones del UNet.}\label{tab:sampling}
+\begin{tabular}{ccccc}\toprule
+Pasos & img/s & FID & KID$\times10^3$ & VRAM\\\midrule
+10 & 7,49 & 71,9 & 76,9 & 2,81\,GB\\
+20 & 5,56 & 52,4 & 48,6 & 2,81\,GB\\
+50 & 3,15 & 46,0 & 39,2 & 2,81\,GB\\\bottomrule
 \end{tabular}
-\caption{Profiling de muestreo en GPU (\textit{modelo de GPU}).}
 \end{table}
 
+%-----------------------------------------------------------------------------
+\section{Diagnóstico: el aumento de datos en el espacio latente}\label{sec:diag}
+Tras run01 se descartaron dos hipótesis. El VAE reconstruye parches reales casi sin pérdida (FID 33), y pasar de 20 a 50 pasos de ODE no cambiaba las muestras. Ninguna de las dos explicaba la textura ``pictórica'' de las muestras de run01. La hipótesis restante era el aumento de datos: 7 de cada 8 latentes de entrenamiento estaban girados o volteados, y los filtros del VAE no son simétricos, así que nada garantiza que $D(T(E(x)))\approx T(x)$.
+
+Para comprobarlo, a cada parche real del holdout se le aplica la misma transformación $T$ de dos formas. La Tabla~\ref{tab:aug} muestra el resultado: \textbf{parches reales con el latente girado obtienen peor FID (237) que el propio modelo run01 (216)}, y hasta un DCR similar. El generador había aprendido bien una distribución de entrenamiento que ya estaba degradada. Esto explica también por qué doblar los pasos apenas mejoró. La Figura~\ref{fig:sweep} compara ambos modelos con el mismo ruido inicial.
+
+\begin{table}[t]\centering\small
+\caption{Reconstrucciones de parches reales del holdout con la misma transformación por parche (GLOBAL, $n=866$).}\label{tab:aug}
+\begin{tabular}{lcccc}\toprule
+ & FID & Prec. & Rec. & DCR\\\midrule
+$D(E(T(x)))$: girar la imagen & 33,2 & 0,74 & 0,73 & 1,05\\
+$D(T(E(x)))$: girar el latente & 237,1 & 0,04 & 0,04 & 1,37\\
+\textit{run01, 60k (generado)} & \textit{216,2} & \textit{0,08} & \textit{0,20} & \textit{1,33}\\\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure*}[t]\centering
+\figura{0.49\textwidth}{sweep_sampler_run01.png}\hfill
+\figura{0.49\textwidth}{sweep_sampler_run02.png}
+\caption{Mismo ruido inicial con 20/50 pasos (filas de paneles) y guidance 1/2/3 (columnas). Izquierda: run01, con aumento en el latente (vetas azules y blancas, textura ``pictórica''). Derecha: run02, con aumento en la imagen. En run02 más guidance marca más el patrón, y más pasos añaden nitidez.}\label{fig:sweep}
+\end{figure*}
+
+%-----------------------------------------------------------------------------
 \section{Análisis crítico}
-\section{Conclusiones}
+\textbf{Objetivos del enunciado.} Se cumple el de no memorización (DCR 1,02). La precision (0,63) y el recall (0,55) se quedan por debajo de 0,75 y 0,65, a 0,11 y 0,18 del techo del VAE (0,74 y 0,73). El objetivo FID $<25$ por clase \emph{no es alcanzable con 200 imágenes por clase}, ni siquiera para imágenes perfectas: el techo del VAE ya da 55-74 con ese tamaño, por el sesgo positivo del FID con muestras pequeñas. Por clase, el modelo (64-76) está prácticamente en ese suelo. El KID sí muestra margen (26-44 frente a 13-26), y el FID global (46 frente a 33) también. Para evaluar con más fiabilidad habría que generar al menos 1.000 imágenes por clase.
 
-\begin{thebibliography}{9}
-\bibitem{bosse} Y. Bossé et al., ``A Simplified Version of the IASLC Grading System for Invasive Pulmonary Adenocarcinomas With Improved Prognosis Discrimination'', \textit{Am J Surg Pathol}, 47(6):686--693, 2023.
-\bibitem{moreira} A. L. Moreira et al., ``A grading system for invasive pulmonary adenocarcinoma: a proposal from the IASLC Pathology Committee'', \textit{J Thorac Oncol}, 15:1599--1610, 2020.
-\bibitem{rf} X. Liu, C. Gong, Q. Liu, ``Flow Straight and Fast: Learning to Generate and Transfer Data with Rectified Flow'', ICLR, 2023.
-\bibitem{ldm} R. Rombach et al., ``High-Resolution Image Synthesis with Latent Diffusion Models'', CVPR, 2022.
-\bibitem{hp} J. L. Hennessy, D. A. Patterson, \textit{Computer Architecture: A Quantitative Approach}, Morgan Kaufmann.
+\textbf{Métricas y dominio.} InceptionV3 está entrenada en ImageNet. Un extractor de patología (p.\,ej. UNI o CONCH) mediría mejor la plausibilidad histológica, y la validación definitiva requiere a un patólogo: ninguna de las dos cosas se ha hecho. Además, un DCR $>1$ con precision baja (run01) indica imágenes fuera de la distribución real, no originalidad: el DCR debe leerse junto a la precision.
+
+\textbf{Limitaciones.} (i) run02 cambia a la vez el aumento de datos, la normalización por canal, el muestreo de $t$ y el LR. La Tabla~\ref{tab:aug} atribuye la mayor parte de la mejora al aumento, pero no se ha aislado la contribución del resto. (ii) Hay una sola semilla por configuración, sin intervalos de confianza. (iii) Con 256\,px a este aumento no cabe la arquitectura completa de glándulas y papilas, lo que penaliza a acinar y papilar. (iv) Algunos parches reales contienen tinta verde de la preparación, que el modelo puede reproducir. (v) La normalización por canal se justificó con estadísticas, pero no se ha medido su efecto aislado.
+
+\textbf{Coste.} Cada modelo de 60k pasos son $\sim$7,6\,h de T4. En run02 hay que sumar 1,8\,h de codificación (192k imágenes a 30\,img/s): el VAE es también el cuello de botella de la preparación. Trabajos futuros: un VAE más ligero o un decodificador destilado (es casi la mitad del tiempo de inferencia), \textit{solvers} de mayor orden para bajar de 50 pasos, y un DiT para mayor contexto espacial.
+
+%-----------------------------------------------------------------------------
+\section{Conclusiones}
+Un generador \textit{Latent Flow Matching} de 89,5\,M de parámetros, entrenado en $\sim$7,6\,h en una T4, sintetiza parches H\&E de los cinco patrones del LUAD con FID global 46, precision 0,63, recall 0,55 y sin memorización, incluida la clase minoritaria. La mejora decisiva no vino de más cómputo, sino de un experimento de diagnóstico: comprobar una suposición sobre el aumento de datos (que girar el latente equivale a girar la imagen) que resultó ser falsa y limitaba la calidad cuatro veces. En el plano hardware, aplicar los principios del Tema 5 (no repetir cómputo invariante, datos residentes en GPU, FP16, evitar sincronizaciones) aceleró el entrenamiento $5{,}4\times$ con la mitad de memoria. El \textit{profiling} identificó al VAE como el siguiente cuello de botella.
+
+\begin{thebibliography}{9}\small
+\bibitem{bosse} Y.~Bossé et~al. A simplified version of the IASLC grading system for invasive pulmonary adenocarcinomas with improved prognosis discrimination. \textit{Am J Surg Pathol}, 47(6):686--693, 2023.
+\bibitem{anorak} X.~Pan et~al. The artificial intelligence-based model ANORAK improves histopathological grading of lung adenocarcinoma. \textit{Nature Cancer}, 2024. Código: \url{https://github.com/xi11/AIgrading}.
+\bibitem{rf} X.~Liu, C.~Gong, Q.~Liu. Flow straight and fast: learning to generate and transfer data with rectified flow. \textit{ICLR}, 2023.
+\bibitem{sd3} P.~Esser et~al. Scaling rectified flow transformers for high-resolution image synthesis. \textit{ICML}, 2024.
+\bibitem{ldm} R.~Rombach et~al. High-resolution image synthesis with latent diffusion models. \textit{CVPR}, 2022.
+\bibitem{prdc} M.~F.~Naeem et~al. Reliable fidelity and diversity metrics for generative models. \textit{ICML}, 2020.
+\bibitem{hp} J.~L.~Hennessy, D.~A.~Patterson. \textit{Computer Architecture: A Quantitative Approach}. Morgan Kaufmann.
 \end{thebibliography}
 \end{document}
