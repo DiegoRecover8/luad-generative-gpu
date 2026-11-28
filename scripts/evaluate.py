@@ -109,7 +109,7 @@ def subsample(x: np.ndarray, n: int, seed: int = 0) -> np.ndarray:
 def row(tag, clase, f_ref, f_train, f_hold, f_fake, k, max_prdc=10_000):
     # prdc calcula distancias N×N entre reales: con 26k parches serían >5 GB de RAM -> submuestreo fijo
     ref = subsample(f_ref, max_prdc)
-    k = min(k, len(ref) - 2, len(f_fake) - 2)  # prdc necesita más de k+1 muestras por conjunto
+    k = max(1, min(k, len(ref) - 2, len(f_fake) - 2))  # prdc necesita más de k+1 muestras por conjunto
     pr = compute_prdc(ref, f_fake, nearest_k=k)
     return {
         "tag": tag, "clase": clase, "n_ref": len(f_ref), "n_fake": len(f_fake),
