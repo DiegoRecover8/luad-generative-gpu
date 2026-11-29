@@ -19,8 +19,28 @@ métrica adecuada para comparar entre experimentos.
 **Conclusión.** En KID, run02 está a ~28 puntos de su techo y cambiar a SD3 solo baja el techo ~4 puntos. El
 cuello de botella es el generador, no el VAE. Antes de un run03 hay que saber si run02 seguía mejorando.
 
-## Fase 1b: curva de aprendizaje de run02 y barrido de guidance
+## Fase 1b (29/11): curva de aprendizaje de run02 y barrido de guidance
 
-Notebook `notebooks/kaggle_fase1b.ipynb` (~75 min de T4). Pendiente de ejecutar.
-- Si la calidad sube claramente entre 40k y 60k pasos, entrenar más tiene sentido (run03 con SD3 y más pasos).
-- Si está estancada, hacen falta cambios de mayor alcance (modelo más grande o DiT) con poco margen de tiempo.
+Datos en `results/fase1b/`; 500 imágenes por clase y 20 pasos en todos los casos.
+
+| Experimento | FID | KID×1000 | Precision | Recall |
+|---|---|---|---|---|
+| run02, paso 20.000 | 54,3 | 61,1 | 0,60 | 0,34 |
+| run02, paso 40.000 | 48,1 | 52,2 | 0,62 | 0,43 |
+| run02, paso 60.000 (guidance 2) | 46,4 | 50,6 | 0,59 | 0,46 |
+| guidance 1,5 | 45,6 | 50,0 | 0,61 | 0,48 |
+| guidance 3 | 50,0 | 52,6 | 0,61 | 0,47 |
+| guidance 4 | 53,5 | 54,6 | 0,61 | 0,48 |
+
+- **Rendimientos decrecientes.** El KID mejora 9 puntos de 20k a 40k pasos y solo 1,6 de 40k a 60k (con el LR ya
+  en su mínimo). Entrenar más con la misma receta daría mejoras pequeñas.
+- **La precision no se mueve (~0,6)** ni con el entrenamiento ni con la guidance, aunque su techo es 0,84. Eso apunta
+  a un defecto sistemático. Candidato: los sintéticos se ven más pálidos. Una primera medida con 20 imágenes de cada
+  tipo indica el mismo tono medio pero ~17 % menos contraste de luminosidad y color, sobre todo en el sólido.
+- Una guidance algo menor (1,5) es ligeramente mejor que 2, dentro del ruido de la medida.
+
+## Fase 1c: ¿la precision está limitada por el color?
+
+Notebook `notebooks/kaggle_fase1c.ipynb` (~35 min de T4). Pendiente de ejecutar. Compara el color de reales y
+sintéticos por clase en CIELAB y evalúa la galería original y una corregida con la transferencia de color de Reinhard
+(`scripts/color_check.py`). Si la precision sube claramente, el color es parte de la causa.
