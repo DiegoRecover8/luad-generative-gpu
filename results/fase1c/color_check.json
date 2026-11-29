@@ -1,0 +1,142 @@
+{
+  "acinar": {
+    "real": {
+      "media_L_a_b": [
+        65.6,
+        17.71,
+        -14.98
+      ],
+      "desv_media_L_a_b": [
+        13.47,
+        6.25,
+        7.17
+      ]
+    },
+    "sintetico": {
+      "media_L_a_b": [
+        65.94,
+        18.93,
+        -14.92
+      ],
+      "desv_media_L_a_b": [
+        11.92,
+        5.97,
+        6.98
+      ]
+    },
+    "n_real": 1000,
+    "n_sintetico": 500
+  },
+  "lepidic": {
+    "real": {
+      "media_L_a_b": [
+        68.45,
+        12.27,
+        -11.6
+      ],
+      "desv_media_L_a_b": [
+        15.61,
+        7.36,
+        8.37
+      ]
+    },
+    "sintetico": {
+      "media_L_a_b": [
+        69.1,
+        11.6,
+        -10.75
+      ],
+      "desv_media_L_a_b": [
+        15.03,
+        7.5,
+        8.36
+      ]
+    },
+    "n_real": 1000,
+    "n_sintetico": 500
+  },
+  "micropapillary": {
+    "real": {
+      "media_L_a_b": [
+        67.97,
+        16.18,
+        -13.71
+      ],
+      "desv_media_L_a_b": [
+        14.47,
+        7.72,
+        8.04
+      ]
+    },
+    "sintetico": {
+      "media_L_a_b": [
+        69.49,
+        15.74,
+        -12.99
+      ],
+      "desv_media_L_a_b": [
+        13.59,
+        7.93,
+        8.1
+      ]
+    },
+    "n_real": 551,
+    "n_sintetico": 500
+  },
+  "papillary": {
+    "real": {
+      "media_L_a_b": [
+        67.74,
+        15.06,
+        -13.79
+      ],
+      "desv_media_L_a_b": [
+        14.13,
+        6.61,
+        7.67
+      ]
+    },
+    "sintetico": {
+      "media_L_a_b": [
+        70.1,
+        13.88,
+        -12.81
+      ],
+      "desv_media_L_a_b": [
+        12.68,
+        6.25,
+        7.29
+      ]
+    },
+    "n_real": 1000,
+    "n_sintetico": 500
+  },
+  "solid": {
+    "real": {
+      "media_L_a_b": [
+        62.89,
+        18.14,
+        -17.14
+      ],
+      "desv_media_L_a_b": [
+        12.53,
+        4.75,
+        6.14
+      ]
+    },
+    "sintetico": {
+      "media_L_a_b": [
+        60.87,
+        19.78,
+        -18.65
+      ],
+      "desv_media_L_a_b": [
+        10.81,
+        3.89,
+        5.53
+      ]
+    },
+    "n_real": 1000,
+    "n_sintetico": 500
+  }
+}

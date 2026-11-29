@@ -39,8 +39,30 @@ Datos en `results/fase1b/`; 500 imágenes por clase y 20 pasos en todos los caso
   tipo indica el mismo tono medio pero ~17 % menos contraste de luminosidad y color, sobre todo en el sólido.
 - Una guidance algo menor (1,5) es ligeramente mejor que 2, dentro del ruido de la medida.
 
-## Fase 1c: ¿la precision está limitada por el color?
+## Fase 1c (30/11): ¿la precision está limitada por el color? No
 
-Notebook `notebooks/kaggle_fase1c.ipynb` (~35 min de T4). Pendiente de ejecutar. Compara el color de reales y
-sintéticos por clase en CIELAB y evalúa la galería original y una corregida con la transferencia de color de Reinhard
-(`scripts/color_check.py`). Si la precision sube claramente, el color es parte de la causa.
+Datos en `results/fase1c/` (500 por clase, 20 pasos, guidance 2).
+
+| Galería | FID | KID×1000 | Precision | Recall | DCR |
+|---|---|---|---|---|---|
+| Original | 46,4 | 50,9 | 0,595 | 0,465 | 1,03 |
+| Con corrección de color de Reinhard | 47,0 | 50,7 | 0,542 | 0,524 | 1,04 |
+
+- Con 1.000 parches reales y 500 sintéticos por clase, **el color medio es prácticamente igual** y el contraste de
+  los sintéticos solo es algo menor (~7 % en luminosidad). La diferencia de ~17 % de la medida preliminar con 20
+  imágenes era ruido de muestra pequeña.
+- La corrección **no mejora** FID ni KID y **baja la precision**, a cambio de subir el recall: copiar el color de un
+  parche real cualquiera añade variedad, pero a veces un color que no encaja con la estructura del parche.
+- **Hipótesis descartada.** El límite de precision no es el color, sino la estructura y la textura fina que el
+  generador aún no reproduce del todo (por ejemplo, núcleos menos nítidos y menos hematíes que en los reales).
+
+## Conclusión de la investigación
+
+1. El VAE de SD3 sube el techo, pero el generador está lejos de su propio techo, así que cambiar de VAE ayuda poco.
+2. Entrenar más con la misma receta tiene rendimientos decrecientes.
+3. La guidance y el color no mueven la precision.
+4. El FID por clase con 200 imágenes está muy sesgado; el KID es estable.
+
+Alcanzar los objetivos exigiría cambios de mayor alcance en el generador (un modelo mayor o un DiT, y entrenamientos
+mucho más largos), con un coste de GPU y una incertidumbre que no encajan en el plazo. **La entrega se mantiene
+(rama `entrega`).** Los puntos 2 y 4 se pueden mencionar en el análisis crítico como resultados adicionales.
