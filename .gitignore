@@ -46,6 +46,4 @@ report/*.blg
 # --- Resultados: se suben CSV/JSON/TXT y figuras, nunca cachés ni pesos ---
 results/**/feature_cache/
 *.npy
-report/main.pdf
-report/practica.pdf
 report/*.toc

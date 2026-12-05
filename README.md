@@ -8,41 +8,53 @@ parches H&E de 256×256 de los 5 patrones del adenocarcinoma de pulmón (lepídi
 micropapilar y sólido) usando el dataset **ANORAK**. Se evalúa con FID, precision, recall y DCR,
 y se mide el rendimiento en GPU.
 
-> 📘 **Explicación completa del proyecto, conocimientos previos y plan:** [`docs/GUIA.md`](docs/GUIA.md)
+> 📄 **Informe (paper, 6 págs.):** [`report/main.pdf`](report/main.pdf) · 📘 Guía del proyecto: [`docs/GUIA.md`](docs/GUIA.md)
+> · 📊 Resultados: [`docs/RESULTADOS.md`](docs/RESULTADOS.md) · 🔬 Investigación posterior: [`docs/INVESTIGACION.md`](docs/INVESTIGACION.md)
 
 ## Estructura
 
 ```
-configs/default.yaml     hiperparámetros (semilla, modelo, entrenamiento, muestreo, evaluación)
+configs/
+  run02.yaml             configuración del modelo final (aumento en la imagen + normalización por canal)
+  default.yaml           configuración de run01 (se conserva para reproducir el diagnóstico)
 src/luad_gen/            código de librería: datos, modelo y utilidades
 scripts/
-  prepare_data.py        data/raw -> data/processed/{train,holdout}/<clase>  (+ --inspect/--preview/--overlay)
-  encode_latents.py      codifica los parches con el VAE UNA vez -> data/latents_train.pt
-  train.py               entrenamiento sobre latentes en GPU (AMP, grad. accumulation, EMA, --resume)
-  sample.py              galería de 200 parches × 5 clases, con img/s y VRAM
-  evaluate.py            FID, precision, recall y DCR por clase y global
-  profile_steps.sh       comparación calidad/velocidad con 10, 20 y 50 pasos
-  vae_recon.py           techo de calidad del VAE (reconstrucción de parches reales)
-  sweep_sampler.py       comparativa visual de pasos × guidance sin reentrenar
-notebooks/colab_runner.ipynb   ejecución completa en Google Colab (GPU)
-notebooks/kaggle_run02.ipynb   run02 en Kaggle (Save & Run All, 12 h en segundo plano)
-report/                  informe técnico (formato paper)
-results/                 métricas (CSV/JSON), que sí se suben al repo
-data/, checkpoints/, outputs/   NO se suben (ver .gitignore)
+  prepare_data.py        ANORAK (imágenes + máscaras) -> parches 256x256 train/holdout (+ --inspect/--preview/--overlay)
+  encode_latents.py      codifica los parches con el VAE una sola vez (run02: 8 orientaciones)
+  train.py               entrenamiento sobre latentes en GPU (FP16, EMA, --resume, --time_limit_min)
+  sample.py              galería de N parches por clase, con img/s y VRAM
+  evaluate.py            FID, KID, precision, recall y DCR por clase y global
+  profile_steps.sh       calidad frente a velocidad con 10, 20 y 50 pasos
+  vae_recon.py           techo del VAE y diagnóstico del aumento de datos (--compare_aug)
+  sweep_sampler.py       comparativa visual de pasos x guidance
+  latent_stats.py        escala de los latentes por canal
+  vae_ceiling.py, subset_gallery.py, summarize_fase1.py, color_check.py   investigación posterior
+notebooks/
+  kaggle_run02.ipynb     entrenamiento y evaluación del modelo final en Kaggle
+  colab_runner.ipynb     ejecución en Google Colab (run01 y run02)
+  kaggle_fase1*.ipynb    investigación posterior (fases 1, 1b y 1c)
+report/                  informe en LaTeX (main.tex), PDF compilado y figuras
+results/
+  run01/, run02/         métricas, profiling y registros de entrenamiento de cada modelo
+  fase1/, fase1b/, fase1c/   resultados de la investigación posterior
+data/, checkpoints/, outputs/   no se suben (ver .gitignore)
 ```
 
-## Uso rápido
+## Reproducir el modelo final (run02)
+
+Requiere una GPU NVIDIA (probado en una T4 de 16 GB) y el dataset ANORAK en `data/raw/` (ver "Datos y licencia").
 
 ```bash
 pip install -r requirements.txt
-python scripts/prepare_data.py
-python scripts/encode_latents.py --config configs/default.yaml
-python scripts/train.py --config configs/default.yaml --max_steps 300   # prueba rápida
-python scripts/train.py --config configs/default.yaml                   # entrenamiento completo
-python scripts/sample.py --config configs/default.yaml
-python scripts/evaluate.py --config configs/default.yaml
-bash scripts/profile_steps.sh
+python scripts/prepare_data.py                                       # parches y partición por región (semilla 42)
+python scripts/encode_latents.py --config configs/run02.yaml         # ~1,8 h en una T4
+python scripts/train.py --config configs/run02.yaml --resume         # 60k pasos, ~7,6 h en una T4
+python scripts/sample.py --config configs/run02.yaml --steps 50      # galería de 200 x 5
+python scripts/evaluate.py --config configs/run02.yaml --tag run02
+bash scripts/profile_steps.sh configs/run02.yaml checkpoints/run02/final
 ```
+
+En Kaggle, `notebooks/kaggle_run02.ipynb` hace todo lo anterior en una sola ejecución en segundo plano.
 
 ## Entregables
 
@@ -73,3 +85,18 @@ Modelos de 60k pasos, guidance 2, en una T4. Detalle completo en [`docs/RESULTAD
 | Techo del VAE | — | 33,2 | 15,5 | 0,742 | 0,732 | 1,05 | — |
 
 Entrenamiento: 0,455 s/paso, 141 img/s, 8,2 GB de VRAM (run02).
+
+## Datos y licencia
+
+Este repositorio **no contiene el dataset**. Los datos de entrenamiento de ANORAK
+([Zenodo 10016027](https://zenodo.org/records/10016027)) se distribuyen bajo una licencia de **uso académico no
+comercial**; hay que descargarlos desde su registro y aceptar sus condiciones. Las figuras de `report/figures/`
+incluyen algunos recortes de esas imágenes con fines ilustrativos, y los pesos y la galería sintética se derivan de
+ellos, por lo que su uso queda sujeto a las mismas condiciones. Si usas los datos, cita a Pan et al. (2024),
+*Nature Cancer*, y el registro de Zenodo.
+
+## Uso de herramientas de IA
+
+El trabajo se desarrolló con la ayuda de un asistente de IA (Claude, de Anthropic) para el diseño de los
+experimentos, la programación y la revisión del texto. Los experimentos se ejecutaron y sus resultados se
+verificaron y analizaron personalmente.
