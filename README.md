@@ -8,8 +8,9 @@ parches H&E de 256×256 de los 5 patrones del adenocarcinoma de pulmón (lepídi
 micropapilar y sólido) usando el dataset **ANORAK**. Se evalúa con FID, precision, recall y DCR,
 y se mide el rendimiento en GPU.
 
-> 📄 **Informe (paper, 6 págs.):** [`report/main.pdf`](report/main.pdf) · 📘 Guía del proyecto: [`docs/GUIA.md`](docs/GUIA.md)
-> · 📊 Resultados: [`docs/RESULTADOS.md`](docs/RESULTADOS.md) · 🔬 Investigación posterior: [`docs/INVESTIGACION.md`](docs/INVESTIGACION.md)
+| 📄 Informe | 📊 Resultados | 🔬 Investigación posterior | 📘 Guía del proyecto |
+|:---:|:---:|:---:|:---:|
+| [**Paper en PDF**](report/main.pdf)<br>6 páginas | [Métricas y profiling](docs/RESULTADOS.md)<br>run01 y run02 | [Fases 1, 1b y 1c](docs/INVESTIGACION.md)<br>VAE, curva y color | [Contexto y método](docs/GUIA.md)<br>conceptos y pasos |
 
 ## Estructura
 
